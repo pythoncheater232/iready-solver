@@ -28,3 +28,6 @@ node_modules/
 dist/
 release/
 *.vsix
+
+# Internal tracking notes (not part of the release)
+STATUS.md

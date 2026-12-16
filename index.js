@@ -2,10 +2,8 @@
 // The browser is a long-lived Chrome on the persistent profile; this app only
 // attaches over CDP, so the login done once in that browser is never repeated.
 const { app, BrowserWindow, ipcMain } = require('electron');
-const fs = require('node:fs');
 const { join } = require('node:path');
-const os = require('node:os');
-const { ensureChrome, DEFAULT_PROFILE } = require('./engine/chrome');
+const { ensureChrome, DEFAULT_PROFILE, DATA_DIR } = require('./engine/chrome');
 const { targets, connectBrowser } = require('./engine/cdp');
 const { IReady } = require('./sites/iready');
 const { runLoop } = require('./agent/runner');
@@ -31,21 +29,12 @@ let profile1Name = 'Profile 1';
 let profile2Dir = '';
 let profile2DirName = '';
 
-const PROFILE2_DIR = join(os.homedir(), '.local', 'share', 'iready-solver', 'profile2');
-const PROFILE_CLEAN_DIR = join(os.homedir(), '.local', 'share', 'iready-solver', 'profile-clean');
+const PROFILE2_DIR = join(DATA_DIR, 'profile2');
+const PROFILE_CLEAN_DIR = join(DATA_DIR, 'profile-clean');
 const PROFILE_ROOT = process.env.READY_PROFILE || DEFAULT_PROFILE;
 
 function slotName(idx) {
   return idx === 3 ? 'Account 4' : idx === 2 ? 'Clean Chrome' : `Account ${idx + 1}`;
-}
-
-/** First signed-in email in a Chrome profile folder, or '' (best effort). */
-function emailInProfile(dir, profileDirectory) {
-  try {
-    const prefs = JSON.parse(fs.readFileSync(join(dir, profileDirectory || 'Default', 'Preferences'), 'utf8'));
-    const acc = (prefs.account_info || []).find((a) => a && a.email);
-    return acc ? acc.email : '';
-  } catch (e) { return ''; }
 }
 
 function profileFor(idx) {
@@ -228,11 +217,11 @@ app.whenReady().then(async () => {
   win.removeMenu();
   // Register before loadFile: the renderer asks for accounts as soon as it runs.
   ipcMain.handle('list-accounts', () => {
-    const a1 = emailInProfile(PROFILE_ROOT, profile1Name || 'Profile 1');
-    const a2 = emailInProfile(profile2Dir || PROFILE2_DIR, profile2DirName || 'Default');
+    // Neutral labels only: never read or display the signed-in email, so the
+    // UI cannot surface personal account information.
     return [
-      { idx: 0, label: a1 ? `Account 1 — ${a1}` : 'Account 1' },
-      { idx: 1, label: a2 ? `Account 2 — ${a2}` : 'Account 2 (sign in there)' },
+      { idx: 0, label: 'Account 1' },
+      { idx: 1, label: 'Account 2 (sign in there)' },
       { idx: 2, label: 'Clean Chrome (new sign-in)' },
       { idx: 3, label: 'Account 4 (sign in there)' },
     ];

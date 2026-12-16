@@ -5,9 +5,54 @@ const os = require('node:os');
 const path = require('node:path');
 const { CDP, devtoolsVersion, targets, connectWs } = require('./cdp');
 
-const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome-stable';
-const DEFAULT_PROFILE = process.env.READY_PROFILE
-  || path.join(os.homedir(), '.local', 'share', 'iready-solver', 'profile');
+// Resolve a Chrome/Chromium/Edge binary for the current platform. CHROME_BIN
+// overrides. Windows 10/11 has no /usr/bin, so a hardcoded Linux path made
+// spawn() fail with ENOENT and Chrome never opened.
+function findChrome() {
+  if (process.env.CHROME_BIN) return process.env.CHROME_BIN;
+  const exists = (p) => { try { return fs.existsSync(p); } catch (e) { return false; } };
+  let candidates;
+  if (process.platform === 'win32') {
+    const pf = process.env['PROGRAMFILES'] || 'C:\\Program Files';
+    const pf86 = process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)';
+    const local = process.env['LOCALAPPDATA'] || path.join(os.homedir(), 'AppData', 'Local');
+    candidates = [
+      path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      // Chromium-based Edge speaks the same DevTools protocol as a fallback.
+      path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    ];
+  } else if (process.platform === 'darwin') {
+    candidates = [
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    ];
+  } else {
+    candidates = [
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/google-chrome',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+      '/snap/bin/chromium',
+    ];
+  }
+  return candidates.find(exists) || candidates[0];
+}
+
+// Per-user data directory (browser profiles, learned memory) for this platform.
+function dataDir() {
+  if (process.platform === 'win32') {
+    return path.join(process.env['LOCALAPPDATA'] || path.join(os.homedir(), 'AppData', 'Local'), 'iready-solver');
+  }
+  return path.join(os.homedir(), '.local', 'share', 'iready-solver');
+}
+
+const CHROME = findChrome();
+const DATA_DIR = dataDir();
+const DEFAULT_PROFILE = process.env.READY_PROFILE || path.join(DATA_DIR, 'profile');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -131,6 +176,14 @@ async function ensureChrome({ port = 9400, profile = DEFAULT_PROFILE, profileDir
   if (headless) args.push('--headless=new');
   args.push(url);
 
+  // Fail with a clear message instead of a generic "port did not open" when
+  // the browser binary is genuinely missing.
+  if (path.isAbsolute(CHROME) && !fs.existsSync(CHROME)) {
+    const err = new Error(`Chrome/Chromium was not found at ${CHROME}. Install Google Chrome (or set CHROME_BIN to your browser executable).`);
+    err.code = 'CHROME_NOT_FOUND';
+    throw err;
+  }
+
   const child = spawn(CHROME, args, { detached: true, stdio: 'ignore' });
   child.unref();
   await waitPort(port);
@@ -149,4 +202,4 @@ async function ensureChrome({ port = 9400, profile = DEFAULT_PROFILE, profileDir
   return { port, launched: true, pid: child.pid };
 }
 
-module.exports = { ensureChrome, isUp, pageHealthy, restartChrome, DEFAULT_PROFILE, CHROME };
+module.exports = { ensureChrome, isUp, pageHealthy, restartChrome, DEFAULT_PROFILE, DATA_DIR, CHROME };
