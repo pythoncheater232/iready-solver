@@ -148,6 +148,19 @@ const FIND_INPUT_FN = `(node) => {
     || (node.parentElement ? node.parentElement.querySelector('input,textarea') : null);
 }`;
 
+// Cheap interactive-control count, used to pick the activity frame on
+// generic sites (PowerUp/Lexia-style app iframes).
+const COUNT_EXPR = `(() => {
+  const els = document.querySelectorAll('button,input,select,textarea,a[href],[role=button],[role=radio],[role=option],[role=checkbox],[role=textbox],[role=combobox],[data-dex-id],[tabindex]:not([tabindex="-1"])');
+  let n = 0;
+  for (const el of els) {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    if (r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05) n++;
+  }
+  return n;
+})()`;
+
 const OFFSET_EXPR = (needle) => `(() => {
   const f = Array.from(document.querySelectorAll('iframe')).find((x) => (x.src || '').includes(${JSON.stringify(needle)}));
   if (!f) return { x: 0, y: 0 };
@@ -289,6 +302,53 @@ class IReady {
     return { frameId: frame.id, contextId: world.executionContextId };
   }
 
+  /** Execution context of the frame holding the activity: the i-Ready
+   * player when present, else the child frame with the most interactive
+   * controls (PowerUp/Lexia-style app iframes), else null (main frame).
+   * The chosen generic frame is cached; a stale frame re-probes once. */
+  async activityContext() {
+    let player = null;
+    try { player = await this.playerContext(); } catch (e) { /* fall through */ }
+    if (player) { this._actFrame = null; return { ...player, kind: 'player' }; }
+    if (this._actFrame) {
+      try {
+        const world = await this.cdp.send('Page.createIsolatedWorld', { frameId: this._actFrame.id, worldName: 'agent' });
+        return { frameId: this._actFrame.id, contextId: world.executionContextId, kind: 'frame', url: this._actFrame.url };
+      } catch (e) { this._actFrame = null; /* re-probe below */ }
+    }
+    if (!this._actFrame && this._actMissAt && Date.now() - this._actMissAt < 3000) return null;
+    let frames = [];
+    try { frames = await this.frames(); } catch (e) { return null; }
+    let best = null;
+    for (const f of frames.slice(1)) { // frames[0] is the root (main) frame
+      if (!f.id || /^about:blank$|^chrome/.test(f.url || '')) continue;
+      try {
+        const world = await this.cdp.send('Page.createIsolatedWorld', { frameId: f.id, worldName: 'agent' });
+        const ctx = { frameId: f.id, contextId: world.executionContextId, kind: 'frame', url: f.url };
+        const n = await this.frameEval(ctx, COUNT_EXPR).catch(() => 0);
+        if (n > 0 && (!best || n > best.n)) best = { ...ctx, n };
+      } catch (e) { /* frame gone */ }
+    }
+    if (best) { this._actFrame = { id: best.frameId, url: best.url }; this._actMissAt = 0; }
+    else this._actMissAt = Date.now();
+    return best;
+  }
+
+  /** Point this.offset at the iframe the activity context lives in. */
+  async syncOffsetFor(ctx) {
+    if (!ctx || ctx.kind === 'player') {
+      this.offset = (await this.mainEval(OFFSET_EXPR('cdn.i-ready.com')).catch(() => null)) || { x: 0, y: 0 };
+      return this.offset;
+    }
+    let off = null;
+    if (ctx.url) off = await this.mainEval(OFFSET_EXPR(ctx.url)).catch(() => null);
+    if (!off || (!off.x && !off.y)) {
+      try { off = await this.mainEval(OFFSET_EXPR(new URL(ctx.url).origin)).catch(() => null); } catch (e) { /* keep {0,0} */ }
+    }
+    this.offset = off || { x: 0, y: 0 };
+    return this.offset;
+  }
+
   async frameEval(ctx, expression) {
     const r = await this.cdp.send('Runtime.evaluate', {
       expression, contextId: ctx.contextId, returnByValue: true, awaitPromise: true,
@@ -297,10 +357,11 @@ class IReady {
     return r.result.value;
   }
 
-  /** Evaluate in the i-Ready player frame when it exists, else the main page. */
+  /** Evaluate in the activity frame (player/app iframe) when one exists,
+   * else the main page. */
   async runIn(expression) {
     let ctx = null;
-    try { ctx = await this.playerContext(); } catch (e) { /* no player frame */ }
+    try { ctx = await this.activityContext(); } catch (e) { /* no player frame */ }
     return ctx ? this.frameEval(ctx, expression) : this.mainEval(expression);
   }
 
@@ -312,16 +373,16 @@ class IReady {
   }
 
   async readScreen() {
-    const ctx = await this.playerContext();
+    const ctx = await this.activityContext();
     if (!ctx) {
       // No i-Ready player frame: treat the main frame as the screen, so any
       // page with ARIA controls is readable (site-neutral).
       const data = await this.mainEval(SCREEN_EXPR);
       return { scope: 'main', ...data };
     }
-    await this.syncOffset();
+    await this.syncOffsetFor(ctx);
     const data = await this.frameEval(ctx, SCREEN_EXPR);
-    return { scope: 'player', ...data, offset: this.offset };
+    return { scope: ctx.kind === 'player' ? 'player' : 'frame', ...data, offset: this.offset };
   }
 
   /** Screenshot of the whole viewport as base64 PNG. */
@@ -523,7 +584,7 @@ class IReady {
     const runModal = async (scope) => {
       try {
         if (scope === 'player') {
-          const ctx = await this.playerContext();
+          const ctx = await this.activityContext();
           if (!ctx) return false;
           const res = await this.frameEval(ctx, MODAL_EXPR);
           if (res && res.clicked) { await sleep(700); return true; }
@@ -562,7 +623,7 @@ class IReady {
       return { x, y, w: Number(asRect[3]), h: Number(asRect[4]) };
     }
     let ctx = null;
-    try { ctx = await this.playerContext(); } catch (e) { /* no player frame */ }
+    try { ctx = await this.activityContext(); } catch (e) { /* no player frame */ }
     const run = ctx ? (e) => this.frameEval(ctx, e) : (e) => this.mainEval(e);
     let rect = await run(`(() => {
       const el = document.getElementById(${JSON.stringify(id)});
@@ -672,7 +733,7 @@ class IReady {
     const wanted = norm(optionText);
     const evalIn = async (expr) => {
       let ctx = null;
-      try { ctx = await this.playerContext(); } catch (e) { /* main frame */ }
+      try { ctx = await this.activityContext(); } catch (e) { /* main frame */ }
       return ctx ? this.frameEval(ctx, expr) : this.mainEval(expr);
     };
     const current = await evalIn(`(() => {
@@ -778,7 +839,7 @@ class IReady {
   }
 
   async findByText(text) {
-    const ctx = await this.playerContext();
+    const ctx = await this.activityContext();
     const needle = String(text).toLowerCase();
     // No player frame (dashboard/other apps): search the main frame instead
     // of dereferencing a null context.
@@ -812,7 +873,7 @@ class IReady {
    * overlay instead of the element, while .click() activates it. */
   async clickTextDom(text) {
     let ctx = null;
-    try { ctx = await this.playerContext(); } catch (e) { /* main frame */ }
+    try { ctx = await this.activityContext(); } catch (e) { /* main frame */ }
     const run = ctx ? (e) => this.frameEval(ctx, e) : (e) => this.mainEval(e);
     const needle = String(text).trim().toUpperCase();
     return run(`(() => {
@@ -847,7 +908,7 @@ class IReady {
   async waitFeedback(timeoutMs = 8000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      const ctx = await this.playerContext();
+      const ctx = await this.activityContext();
       if (ctx) {
         const fb = await this.frameEval(ctx, `(() => {
           const vis = (el) => { const r = el.getBoundingClientRect();
@@ -884,7 +945,7 @@ class IReady {
       let res = null;
       try {
         if (scope === 'player') {
-          const ctx = await this.playerContext();
+          const ctx = await this.activityContext();
           if (!ctx) continue;
           res = await this.frameEval(ctx, expr);
         } else {

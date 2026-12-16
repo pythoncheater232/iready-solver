@@ -147,7 +147,9 @@ First open the site yourself in the app's Chrome window, then paste its
 `http`/`https` URL here and press **Solve this site**. The app attaches to
 that already-open tab — it never opens or navigates a tab for you — and runs
 the same read -> plan -> act loop on it. If the URL is not open in that
-Chrome, it says so and does nothing. This uses generic mode: the page is treated as
+Chrome, it says so and does nothing. The activity may live inside an app
+frame (for example Lexia PowerUp); the app finds the frame holding the
+controls automatically and clicks land correctly inside it. This uses generic mode: the page is treated as
 a normal page (no i-Ready player-frame assumptions), so it works for quizzes,
 forms, and other sites that render questions as text fields and buttons.
 
