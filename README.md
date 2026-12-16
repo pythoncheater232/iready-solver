@@ -191,7 +191,11 @@ answer from the screenshot when MathJax text is ambiguous.
   by place value" screens have an exact answer that is computed locally
   (`sites/iready-math.js`) instead of asking the model: a small text-only model
   tends to copy the digits it sees (`2,7,1`) instead of the column sums
-  (`200,70,1`). The model still drives every other question type.
+  (`200,70,1`). Estimate warm-ups ("best estimate for A + B" with boxed
+  choices) are handled the same way: the nearest choice is computed and
+  clicked. The model still drives every other question type. If the model
+  repeats an identical plan on an unchanged screen, the loop says so in the
+  prompt and escalates to troubleshooting sooner instead of re-asking.
 - **Fast path for routine screens.** Screens with no question controls at all
   (Continue arrows, interstitials, completion dialogs) are clicked through
   directly from the DOM read — no screenshot, no model call. Click-only plans

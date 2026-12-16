@@ -612,6 +612,56 @@ class IReady {
     return rect;
   }
 
+  /** Is this control a real dropdown, and what text does it show? */
+  async choiceKind(controlId) {
+    return this.runIn(`(() => {
+      const el = document.getElementById(${JSON.stringify(controlId)});
+      if (!el) return null;
+      const role = (el.getAttribute('role') || '').toLowerCase();
+      return {
+        combobox: role === 'combobox' || el.tagName === 'SELECT',
+        text: ((el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim()),
+      };
+    })()`);
+  }
+
+  /** Click the choice element whose text is the option (answer boxes are
+   * role=presentation on i-Ready). Exact text match on the given control
+   * first; otherwise the LAST exact match in the document (answered
+   * questions above the live one reuse the same labels). */
+  async clickChoice(controlId, optionText) {
+    const norm = (s) => String(s || '').replace(/[×✕✖*·•]/g, 'x').replace(/\s+/g, ' ').trim().toLowerCase();
+    const wanted = norm(String(optionText || '').replace(/,/g, ''));
+    if (controlId) {
+      const kind = await this.choiceKind(controlId).catch(() => null);
+      if (kind && norm(kind.text.replace(/,/g, '')) === wanted) return this.clickControl(controlId);
+    }
+    const hit = await this.runIn(`(() => {
+      const wanted = ${JSON.stringify(wanted)};
+      const norm = (s) => String(s || '').replace(/[×✕✖*·•]/g, 'x').replace(/\\s+/g, ' ').trim().toLowerCase();
+      const els = Array.from(document.querySelectorAll('button,[role=button],[role=presentation],[role=option],[role=radio],[role=checkbox]')).filter((el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return r.width > 1 && r.height > 1 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.05
+          && !el.disabled && el.getAttribute('aria-disabled') !== 'true'
+          && !/leave-lesson-button|top-bar-close-button|keep-working-button/.test(el.id || '');
+      });
+      const matches = els.filter((el) => {
+        const t = norm((el.innerText || '').replace(/,/g, ''));
+        const a = norm((el.getAttribute('aria-label') || '').replace(/,/g, ''));
+        return t === wanted || a === wanted;
+      });
+      if (!matches.length) return null;
+      const el = matches[matches.length - 1];
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+    })()`);
+    if (!hit) throw new Error(`no choice with text "${optionText}"`);
+    await this.click(hit.x + Math.round(hit.w / 2), hit.y + Math.round(hit.h / 2));
+    await sleep(250);
+    return hit;
+  }
+
   /** Open a combobox and click the option whose text matches. Idempotent:
    * if the combobox already shows the wanted value, do nothing. Polls for
    * the rendered options because the dropdown opens asynchronously. */
@@ -701,7 +751,13 @@ class IReady {
         // editable, type the value instead of opening a dropdown.
         const st = action.controlId ? await this.fieldState(action.controlId).catch(() => null) : null;
         if (st && st.editable) return this.typeInto(action.controlId, action.option);
-        return this.selectOption(action.controlId, action.option);
+        // Not a dropdown: the "selection" is a choice element (i-Ready
+        // answer boxes are role=presentation). selectOption alone no-ops
+        // when the element's own text equals the option, which looped
+        // forever on estimate screens — click the choice instead.
+        const kind = action.controlId ? await this.choiceKind(action.controlId).catch(() => null) : null;
+        if (kind && kind.combobox) return this.selectOption(action.controlId, action.option);
+        return this.clickChoice(action.controlId, action.option);
       }
       case 'type':
         return this.typeInto(action.controlId, action.text);
@@ -729,7 +785,7 @@ class IReady {
     const run = ctx ? (e) => this.frameEval(ctx, e) : (e) => this.mainEval(e);
     const hits = await run(`(() => {
       const out = [];
-      for (const el of document.querySelectorAll('button,a,[role=button],[role=link],[role=option],[role=radio],[role=checkbox],[data-dex-id]')) {
+      for (const el of document.querySelectorAll('button,a,[role=button],[role=link],[role=option],[role=radio],[role=checkbox],[role=presentation],[data-dex-id]')) {
         const t = ((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '')).replace(/\\s+/g, ' ').trim();
         if (!t) continue;
         if (el.id === 'leave-lesson-button' || el.id === 'top-bar-close-button' || el.id === 'keep-working-button') continue;

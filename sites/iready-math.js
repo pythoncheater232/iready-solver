@@ -60,7 +60,8 @@ function columnSum(a, b, weight) {
 function planMathScreen(screen) {
   const text = stripCommas(clean(screen.text));
   const fields = textFields(screen);
-  if (!fields.length) return null;
+  // No early return on empty fields: estimate screens have no textboxes
+  // at all, and the branches below fail safe to null without fields.
 
   // "First, break apart 271 into hundreds, tens, and ones."
   const apart3 = text.match(/break apart\s+(\d{1,7})\s+into hundreds, tens, and ones/i);
@@ -81,6 +82,37 @@ function planMathScreen(screen) {
     if (targets.every(Boolean)) {
       const values = PLACES.map((p) => columnSum(n, 0, p.weight));
       return planFor(targets, values, `break apart ${n} = ${values.join(' + ')}`);
+    }
+  }
+
+  // "Which number is the best estimate for 592 + 185?" with boxed numeric
+  // choices (role=presentation). Several warm-ups share one screen; the
+  // answered ones sit above, so only the last choice row (greatest y) is
+  // the live question.
+  const estimates = [...text.matchAll(/best estimate for\s+(\d{1,7})\s*\+\s*(\d{1,7})/gi)];
+  if (estimates.length) {
+    const last = estimates[estimates.length - 1];
+    const sum = Number(last[1]) + Number(last[2]);
+    const numeric = (screen.controls || []).filter((c) => {
+      if (!c.id || /^audio-btn-|^top-bar-/.test(c.id)) return false;
+      if (!['presentation', 'button', 'radio', 'option'].includes(c.role || '') && c.tag !== 'button') return false;
+      return /^\d+$/.test(String(c.text || '').replace(/,/g, '').trim());
+    });
+    if (numeric.length >= 2) {
+      const rowY = Math.max(...numeric.map((c) => c.y || 0));
+      const row = numeric.filter((c) => Math.abs((c.y || 0) - rowY) < 12);
+      if (row.length >= 2) {
+        let best = null;
+        for (const c of row) {
+          const v = Number(String(c.text).replace(/,/g, ''));
+          if (!best || Math.abs(v - sum) < Math.abs(best.v - sum)) best = { c, v };
+        }
+        return {
+          reason: `best estimate for ${last[1]} + ${last[2]} = ${sum} is ${best.v}`,
+          confidence: 1,
+          actions: [{ type: 'click', controlId: best.c.id }],
+        };
+      }
     }
   }
 

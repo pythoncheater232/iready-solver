@@ -188,10 +188,22 @@ async function answerOne(agent, { provider, apiKey, model, baseUrl, generic = fa
         if (onStatus) onStatus('Submitting answer');
         await agent.advance();
         submitted = true;
-        feedback = await agent.waitFeedback(8000);
-        if (!feedback) {
-          const after = await agent.readScreen().catch(() => null);
-          if (after) feedback = textFeedback(after.text);
+        // Some gadgets (estimate warm-ups) grade without feedback icons:
+        // they collapse to the chosen answer and show a Next arrow.
+        // Watch for an icon, banner text, or any screen change — without
+        // burning the full feedback timeout.
+        const doneAt = Date.now();
+        while (!feedback && Date.now() - doneAt < 4500) {
+          const s2 = await agent.readScreen().catch(() => null);
+          if (!s2) break;
+          if (s2.feedback && (s2.feedback.correct || s2.feedback.incorrect)) {
+            feedback = s2.feedback.correct ? 'correct' : 'incorrect';
+            break;
+          }
+          const tf = textFeedback(s2.text);
+          if (tf) { feedback = tf; break; }
+          if (norm(s2.text) !== norm(screen.text)) break;
+          await sleep(300);
         }
         break;
       }
@@ -294,6 +306,8 @@ async function runLoop(agent, options = {}) {
   let notPlayer = 0;
   let topAdvances = 0;
   let incompleteHint = '';
+  let repeatHint = '';
+  let lastPlanSig = '';
   let recoveries = 0;
   let unfixedStreak = 0;
 
@@ -495,9 +509,9 @@ async function runLoop(agent, options = {}) {
     const key = `${norm(screen.text).slice(0, 400)}|${(screen.controls || []).length}`;
     if (key === lastKey) {
       unchanged++;
-      if (unchanged >= 3) {
+      if (unchanged >= 2) {
         // Do not just stop: actively troubleshoot what to click, then retry.
-        // Bounded (25 total recoveries / 3 consecutive no-change) so a truly
+        // Bounded (25 total recoveries / 2 consecutive no-change) so a truly
         // stuck screen still terminates with a visible status.
         recoveries++;
         onStatus('Stuck — troubleshooting what to click');
@@ -507,6 +521,8 @@ async function runLoop(agent, options = {}) {
         unchanged = 0;
         lastKey = null;
         incompleteHint = '';
+        repeatHint = '';
+        lastPlanSig = '';
         attempt = null;
         await sleep(1000);
         continue;
@@ -514,12 +530,14 @@ async function runLoop(agent, options = {}) {
     } else {
       unchanged = 0;
       lastKey = key;
+      repeatHint = '';
+      lastPlanSig = '';
     }
     topAdvances = 0;
 
     let result;
     try {
-      result = await answerOne(agent, { provider, apiKey, model, baseUrl, generic, memory, customInstructions, extraHint: incompleteHint, attempt, onStatus, onInfo, dismissIdle });
+      result = await answerOne(agent, { provider, apiKey, model, baseUrl, generic, memory, customInstructions, extraHint: [incompleteHint, repeatHint].filter(Boolean).join('\n'), attempt, onStatus, onInfo, dismissIdle });
     } catch (e) {
       onStatus(`Solver error: ${e.message}`);
       return { stopped: 'error', error: e.message, solved };
@@ -534,11 +552,22 @@ async function runLoop(agent, options = {}) {
     }
 
     const { feedback } = result;
+    // Same plan twice on the same screen = the model is looping (stale
+    // question, wrong action type). Say so on the next ask instead of
+    // letting it repeat verbatim; the unchanged guard escalates sooner too.
+    const planSig = result.plan ? `${key}|${JSON.stringify(result.plan.actions || [])}` : '';
+    if (planSig && planSig === lastPlanSig) {
+      repeatHint = "Your previous plan was already applied and the screen did not change. Answer the LAST question still visible on this screen (earlier ones are already answered and ignore clicks), acting on that question's own choice controls.";
+      onStatus('Same plan repeated with no change — telling the model');
+    } else {
+      repeatHint = '';
+    }
+    if (planSig) lastPlanSig = planSig;
     if (result.actionError && !feedback && !result.submitted) {
       // Partially applied plan: re-ask on the (now changed) screen instead
       // of advancing past an unanswered question.
       onStatus(`Retrying after failed action: ${result.actionError}`);
-      await sleep(1200);
+      await sleep(600);
       continue;
     }
     if (feedback === 'correct') {
