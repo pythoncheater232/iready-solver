@@ -56,6 +56,41 @@ npm install
 
 `node_modules` is gitignored and not part of the release.
 
+## Platform setup
+
+### Windows 10 / 11
+
+Double-click **setup.bat**, or open PowerShell/CMD in this folder and run:
+
+```powershell
+.\setup.bat
+```
+
+It will:
+1. Check that Node.js is installed
+2. Run `npm install`
+3. Create `.env` from `.env.example` (if you don't already have one)
+4. Launch the app with `npm start`
+
+Before launching, edit `.env` and paste your AI key (`AI_KEY`) and set `READY_DISTRICT_LOGIN_TEXT` to a word from your school district's Clever/i-Ready login page.
+
+### Arch Linux
+
+Make the script executable and run it:
+
+```bash
+chmod +x setup.sh
+./setup.sh
+```
+
+It will:
+1. Check that Node.js is installed (`sudo pacman -S nodejs npm` if missing)
+2. Run `npm install`
+3. Create `.env` from `.env.example` (if you don't already have one)
+4. Launch the app with `npm start`
+
+Before launching, edit `.env` and paste your AI key (`AI_KEY`) and set `READY_DISTRICT_LOGIN_TEXT` to a word from your school district's Clever/i-Ready login page.
+
 ## Configuration
 
 Create a `.env` (copy `.env.example`) or export the variables before running:
