@@ -198,7 +198,7 @@ class Memory {
           }
         }
       }
-      if (fromCache) delete this.entries[sig];
+      delete this.entries[sig]; // a proven-wrong grade kills any stored plan for this screen
     }
     this.save();
   }
@@ -214,6 +214,10 @@ class Memory {
     if (this.entries[sig]) return; // already learned (graded answer wins)
     const mappable = this.mappableActions(screen, plan.actions);
     if (!mappable) return;
+    // Choice clicks are answers, not routine navigation: learning a wrong
+    // pick here replays it forever. Routine means nav buttons
+    // (Continue/Next/Done) only.
+    if (mappable.some((a) => a.desc && ['presentation', 'radio', 'checkbox', 'option'].includes(a.desc.role))) return;
     this.entries[sig] = {
       actions: mappable, hits: 1, host: this.hostOf(screen), learnedAt: new Date().toISOString(), routine: true,
     };

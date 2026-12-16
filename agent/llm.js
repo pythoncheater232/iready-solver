@@ -207,6 +207,7 @@ Rules:
 - Answer EVERY blank and EVERY part of the question. Screens often have multiple parts (e.g. choose an expression AND type a product). If any textbox/math-field is empty or any combobox says "Select an Answer", fill it too before finishing.
 - ANSWER FIELDS lists each field with its CURRENT value. A field whose value is "" is EMPTY and must be filled. A field that already shows a number is already answered — do not retype the same number and do not append to it.
 - PLACE-VALUE / SPLIT-ADDITION: when a number is split into hundreds+tens+ones and empty boxes sit under the Hundreds / Tens / Ones headings, each box wants the SUM of that column, not the digits printed above it. Example: 521 + 314 -> 500+300=800, 20+10=30, 1+4=5, so type 800, 30, 5. Never put two digits in a ones box (a ones sum is 0-9).
+- PAIR/TOTAL DIRECTIONS (game-show rounds): add up EVERY pair first, then pick the pair that satisfies the direction (less than / more than / at least). Re-check the inequality sign before answering — the hint lines restate the estimates and are easy to misread.
 - Compute the arithmetic yourself. Never copy numbers that are already printed in the question.
 - If a Settings or "Are you still there?" dialog is open, close it first (CANCEL / KEEP WORKING).
 - NEVER use commas in a numeric answer (write 160000, not 160,000): i-Ready rejects answers containing commas.

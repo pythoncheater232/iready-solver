@@ -200,7 +200,10 @@ answer from the screenshot when MathJax text is ambiguous.
   (Continue arrows, interstitials, completion dialogs) are clicked through
   directly from the DOM read — no screenshot, no model call. Click-only plans
   that visibly leave a screen are also learned and replayed instantly on
-  repeat visits. Text-only local models skip screenshots entirely; only
+  repeat visits. Answer-choice clicks are never learned as routine (a wrong
+  pick would replay forever), a proven-wrong grade deletes any stored plan
+  for that screen, and the grade is confirmed present before anything is
+  memorized from a submitted screen. Text-only local models skip screenshots entirely; only
   vision models get one.
 - **Screenshot when the DOM is poor, and visible thinking.** If a screen has
   almost no controls/text in the page data, a screenshot is captured for the

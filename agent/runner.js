@@ -193,6 +193,7 @@ async function answerOne(agent, { provider, apiKey, model, baseUrl, generic = fa
         // Watch for an icon, banner text, or any screen change — without
         // burning the full feedback timeout.
         const doneAt = Date.now();
+        let changedAt = 0;
         while (!feedback && Date.now() - doneAt < 4500) {
           const s2 = await agent.readScreen().catch(() => null);
           if (!s2) break;
@@ -202,7 +203,13 @@ async function answerOne(agent, { provider, apiKey, model, baseUrl, generic = fa
           }
           const tf = textFeedback(s2.text);
           if (tf) { feedback = tf; break; }
-          if (norm(s2.text) !== norm(screen.text)) break;
+          // Screen changed (gadget collapsed/banner): the grade icons lag
+          // the text by up to a second — give them a grace window instead
+          // of declaring "no grade" and learning from the wrong outcome.
+          if (norm(s2.text) !== norm(screen.text)) {
+            if (!changedAt) changedAt = Date.now();
+            else if (Date.now() - changedAt > 1200) break;
+          }
           await sleep(300);
         }
         break;
