@@ -77,7 +77,7 @@ Example `.env`:
 ```
 AI_TYPE=local
 AI_KEY=sk-local-...
-READY_DISTRICT_LOGIN_TEXT=Oxnard
+READY_DISTRICT_LOGIN_TEXT=YOUR_DISTRICT
 ```
 
 Set `READY_DISTRICT_LOGIN_TEXT` to a word or phrase that appears on your
