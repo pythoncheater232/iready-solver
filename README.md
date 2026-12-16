@@ -198,6 +198,11 @@ answer from the screenshot when MathJax text is ambiguous.
   that visibly leave a screen are also learned and replayed instantly on
   repeat visits. Text-only local models skip screenshots entirely; only
   vision models get one.
+- **Screenshot when the DOM is poor, and visible thinking.** If a screen has
+  almost no controls/text in the page data, a screenshot is captured for the
+  vision model and the GUI preview. The app also keeps a scrolling activity
+  log: every plan (with the model's confidence), any reasoning text the model
+  returns, and each CORRECT/WRONG grade with the plan that produced it.
 - **No credentials are stored in code.** The AI key is typed into the GUI at
   runtime and kept in the browser's localStorage only. i-Ready/Clever passwords
   are never handled by this app.

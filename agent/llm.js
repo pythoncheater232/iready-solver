@@ -266,12 +266,21 @@ async function solveWithLocal({ image, screen, apiKey, attempt, model, baseUrl, 
       const j = await r.json();
       const msg = (j.choices && j.choices[0] && j.choices[0].message) || {};
       const content = msg.content || '';
+      // Keep the model's reasoning visible: the GUI log shows it, so the
+      // user can see whether the thinking was right when the grade lands.
+      const thinking = msg.reasoning_content ? String(msg.reasoning_content).replace(/\s+/g, ' ').trim().slice(0, 600) : '';
       try {
-        return parsePlan(content);
+        const plan = parsePlan(content);
+        if (thinking) plan.thinking = thinking;
+        return plan;
       } catch (e) {
         // Reasoning models sometimes leave the answer only in
         // reasoning_content when the budget runs out.
-        if (msg.reasoning_content) return parsePlan(msg.reasoning_content);
+        if (msg.reasoning_content) {
+          const plan = parsePlan(msg.reasoning_content);
+          if (thinking) plan.thinking = thinking;
+          return plan;
+        }
         throw e;
       }
     } catch (e) {

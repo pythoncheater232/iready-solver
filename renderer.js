@@ -14,6 +14,15 @@ const AIkeyScreen = document.getElementById("aikey-screen")
 const AIkeyForm = document.getElementById("aikey-form")
 
 const questionStatus = document.getElementById("question-status")
+const activityLog = document.getElementById("activity-log")
+function logLine(text) {
+    if (!activityLog || text === undefined || text === null || text === "") return
+    const div = document.createElement("div")
+    div.textContent = "[" + new Date().toLocaleTimeString() + "] " + text
+    activityLog.appendChild(div)
+    while (activityLog.children.length > 300) activityLog.removeChild(activityLog.firstChild)
+    activityLog.scrollTop = activityLog.scrollHeight
+}
 
 const image = document.getElementById("image")
 
@@ -91,9 +100,11 @@ window.ixlSolver.onInfo((value) => {
 
 window.ixlSolver.onResult((value) => {
     console.log(value)
+    logLine(value ? "CORRECT" : "WRONG")
 })
 
 window.ixlSolver.onStatus((value) => {
+    if (value !== "ready") logLine(value)
     if (value !== "ready") {
         setLoading(true, value)
     } else {
@@ -153,6 +164,7 @@ window.ixlSolver.onAIResult((value) => {
 
 window.ixlSolver.onQuestionStatus((value) => {
     questionStatus.textContent = value
+    logLine(value)
 })
 
 window.ixlSolver.onUrlRequest(() => {})

@@ -100,7 +100,13 @@ async function answerOne(agent, { provider, apiKey, model, baseUrl, generic = fa
     // Screenshots only help vision models; a text-only local model answers
     // from the DOM map alone, so capturing one is pure latency there.
     const visionModel = provider !== 'local' || /35b|gemma|vl|vision/i.test(model || '');
-    image = visionModel ? await agent.screenshot() : null;
+    // DOM-poor screen (almost no controls or text): the page data may hide
+    // the question, so capture a screenshot — vision models get it as
+    // input, and the GUI preview shows it either way.
+    const domPoor = (screen.controls || []).filter((c) => !String(c.id || '').startsWith('top-bar-')).length <= 2
+      || (screen.text || '').trim().length < 40;
+    image = (visionModel || domPoor) ? await agent.screenshot() : null;
+    if (domPoor && !visionModel && onStatus) onStatus('Screen looks empty in the page data — screenshot shown in the app');
   }
   if (onInfo) onInfo({ image, text: screen.text, feedback: screen.feedback, hasCheck: screen.hasCheck });
   if (!plan) {
@@ -124,7 +130,11 @@ async function answerOne(agent, { provider, apiKey, model, baseUrl, generic = fa
       clearInterval(tick);
     }
   }
-  if (onStatus) onStatus(plan.reason ? `Plan: ${plan.reason}` : 'Applying plan');
+  if (onStatus) {
+    const conf = typeof plan.confidence === 'number' ? ` (${Math.round(plan.confidence * 100)}% sure)` : '';
+    onStatus(plan.reason ? `Plan${conf}: ${plan.reason}` : 'Applying plan');
+    if (plan.thinking) onStatus(`Model thinking: ${plan.thinking}`);
+  }
 
   // A modal can appear during the (slow) model call and would obscure the
   // page the actions are about to hit: close it before replaying the plan.
@@ -534,6 +544,7 @@ async function runLoop(agent, options = {}) {
     if (feedback === 'correct') {
       incompleteHint = '';
       solved++;
+      onStatus('Correct' + (result.plan && result.plan.reason ? ` — ${result.plan.reason}` : ''));
       onResult(true);
       attempt = null;
       // Graded and accepted: either it auto-advanced or a Done/Next is waiting.
