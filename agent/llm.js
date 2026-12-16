@@ -52,6 +52,9 @@ function buildUserText(screen, attempt, memoryHint, customInstructions) {  const
     if (c.checked) base.checked = c.checked;
     if (c.draggable) base.draggable = true;
     if (c.inDropzone) base.inDropzone = true;
+    if (c.dropzone) base.dropzone = true;
+    if (c.inTray) base.inTray = true;
+    if (c.inBin) base.inBin = true;
     return base;
   });
   return [
@@ -194,7 +197,7 @@ Allowed actions:
 - {"type":"click","x":<cx>,"y":<cy>}    cx = rect.x + rect.w/2, cy = rect.y + rect.h/2
 - {"type":"type","controlId":"<id>","text":"..."}
 - {"type":"key","key":"Enter"}
-- {"type":"drag","from":{"x":..,"y":..},"to":{"x":..,"y":..}}   drag-and-drop: "from" = center of the draggable tile/control rect, "to" = center of the dropzone/bucket control rect (look in CONTROLS for a dropzone/building-area control). Drag one tile at a time; repeat for each tile that must move.
+- {"type":"drag","from":{"x":..,"y":..},"to":{"x":..,"y":..}}   drag-and-drop: "from" = center of the draggable tile/control rect, "to" = center of the dropzone/bucket control rect (look in CONTROLS for a dropzone/building-area control). Drag one tile at a time; repeat for each tile that must move. On tile-sort screens the titled bins are controls with dropzone=true and their text is the bin title; tray tiles have inTray=true. NEVER try to click a tile or a bin to move it — clicks do nothing on these screens, only a drag moves the tile.
 - {"type":"placeTiles","text":"× 10","times":3}  PREFERRED for tile-builder widgets: places that bank tile into the dropzone N times (the bank tile respawns after each placement). Compute times from the target/preview numbers.
 - Tiles with inDropzone=true are already placed; only bank tiles (no inDropzone flag) still need placing. Do not click tiles that are already in the dropzone.
 - {"type":"scroll","dy":400}

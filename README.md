@@ -195,12 +195,23 @@ answer from the screenshot when MathJax text is ambiguous.
   tends to copy the digits it sees (`2,7,1`) instead of the column sums
   (`200,70,1`). Estimate warm-ups ("best estimate for A + B" with boxed
   choices) are handled the same way: the nearest choice is computed and
-  clicked. The model still drives every other question type. If the model
+  clicked. The same local planner also owns the other exact-answer layouts
+  small models fumble: tile-sort drags into the nearer titled bin, goal and
+  pair estimates (per-item sums are summed and the inequality direction is
+  checked in code, not in words), stacked subtraction/addition column boxes
+  including the final total, and the regroup steps (which column borrows,
+  "how many ones/tens are there now", and the break-apart-with-regrouping
+  blank). Those layouts compute the answer from the question text and skip
+  the model — including on retries, where a wrong pick would otherwise be
+  repeated. The model still drives every other question type. If the model
   repeats an identical plan on an unchanged screen, the loop says so in the
   prompt and escalates to troubleshooting sooner instead of re-asking.
 - **Fast path for routine screens.** Screens with no question controls at all
   (Continue arrows, interstitials, completion dialogs) are clicked through
-  directly from the DOM read — no screenshot, no model call. Click-only plans
+  directly from the DOM read — no screenshot, no model call. The "Are you
+  still there?" idle prompt is dismissed with a DOM click on its button
+  (verified closed, with a coordinate-click fallback) so it cannot block
+  actions while the loop churns. Click-only plans
   that visibly leave a screen are also learned and replayed instantly on
   repeat visits. Answer-choice clicks are never learned as routine (a wrong
   pick would replay forever), a proven-wrong grade deletes any stored plan

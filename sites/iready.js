@@ -75,14 +75,37 @@ const SCREEN_EXPR = `(() => {
         || el.getAttribute('aria-disabled') === 'true') || undefined,
       checked: el.getAttribute('aria-checked') || undefined,
       expanded: el.getAttribute('aria-expanded') || undefined,
-      draggable: el.draggable === true || el.getAttribute('draggable') === 'true' || undefined,
+      draggable: (el.draggable === true || el.getAttribute('draggable') === 'true'
+        || /draggable-card|tilebank-card-container/.test(String(el.className || ''))) || undefined,
       inDropzone: dropzones.some((dz) => dz === el || dz.contains(el)) || undefined,
+      // Tile-bank placement (sort tiles into titled bins): tray tiles still
+      // need moving; tiles already inside a Bin are placed.
+      inTray: (el.closest && el.closest('[aria-label="Draggable cards tray"]')) ? true : undefined,
+      inBin: (el.closest && el.closest('[aria-label^="Bin "]')) ? true : undefined,
     };
     if (role === 'combobox' && id) {
       const lb = document.getElementById('listbox-' + id.split('combobox-')[1]);
       if (lb) c.options = Array.from(lb.querySelectorAll('[role=option]')).map((o) => txt(o)).filter(Boolean);
     }
     controls.push(c);
+  }
+
+  // Tile-bank bins (sort a tray tile into a titled bin): surface each bin
+  // as a control so the model/planner can drag onto it. The group rect is
+  // only the header strip, so extend the height into the bin body — the
+  // rect center then lands inside the drop area.
+  for (const g of document.querySelectorAll('[aria-label^="Bin "]')) {
+    if (!vis(g)) continue;
+    const r = g.getBoundingClientRect();
+    const header = g.querySelector('[class*="bucketHeader"]');
+    controls.push({
+      id: null, role: 'group', tag: 'div',
+      x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width),
+      h: Math.round(Math.max(r.height, 150)),
+      text: header ? txt(header).slice(0, 80) : undefined,
+      aria: g.getAttribute('aria-label'),
+      dropzone: true,
+    });
   }
 
   const docText = ((document.body && document.body.innerText) || '')
@@ -480,8 +503,9 @@ class IReady {
     };
     const code = map[key] || 0;
     const text = key === 'Enter' ? '\r' : key === 'Tab' ? '\t' : key === 'Space' ? ' ' : undefined;
-    await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code, text });
-    await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code });
+    const keyName = key === 'Space' ? ' ' : key;
+    await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: keyName, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code, text });
+    await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: keyName, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code });
     await sleep(80);
   }
 
@@ -793,6 +817,35 @@ class IReady {
   }
 
   /** Execute one model action. Unknown types throw, so the caller can report them. */
+  /** Center point (frame coords) of an element by id, or null. */
+  async controlCenter(controlId) {
+    return this.runIn(`(() => {
+      const el = document.getElementById(${JSON.stringify(controlId)});
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+    })()`);
+  }
+
+  /** Drop point inside the tile-bank bin whose header text matches:
+   * header center is on the title strip; aim just below it into the bin. */
+  async binPoint(headerText) {
+    return this.runIn(`(() => {
+      const wanted = ${JSON.stringify(String(headerText || '').replace(/\s+/g, ' ').trim().toLowerCase())};
+      const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+      let best = null;
+      for (const el of document.querySelectorAll('[class*="bucketHeader"]')) {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        if (r.width <= 1 || r.height <= 1 || cs.visibility === 'hidden' || cs.display === 'none') continue;
+        if (norm(el.innerText || el.textContent) !== wanted) continue;
+        if (!best || r.width > best.w) best = r;
+      }
+      if (!best) return null;
+      return { x: Math.round(best.x + best.width / 2), y: Math.round(best.y + best.height / 2 + 55) };
+    })()`);
+  }
+
   async act(action) {
     switch (action.type) {
       case 'click':
@@ -824,8 +877,18 @@ class IReady {
         return this.typeInto(action.controlId, action.text);
       case 'key':
         return this.pressKey(action.key);
-      case 'drag':
-        return this.drag(action.from, action.to, action);
+      case 'drag': {
+        // Accept coordinates (model) or element targets (planner): a drag
+        // needs a source point and a destination point either way. Bins
+        // have no ids, so targetText resolves the titled bin header.
+        let from = action.from;
+        let to = action.to;
+        if (!from && action.controlId) from = await this.controlCenter(action.controlId);
+        if (!to && action.targetControlId) to = await this.controlCenter(action.targetControlId);
+        if (!to && (action.targetText || action.text)) to = await this.binPoint(action.targetText || action.text);
+        if (!from || !to) throw new Error('drag needs from/to coordinates, controlId+targetText, or targetControlId');
+        return this.drag(from, to, action);
+      }
       case 'placeTiles':
         return this.placeTiles(action.text, action.times);
       case 'scroll':
@@ -938,14 +1001,19 @@ class IReady {
         vis(el) && /keep working|continue|i'?m here|stay|resume|yes/i.test((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '')));
       if (!b) return { prompt: true, clicked: false };
       const r = b.getBoundingClientRect();
+      // DOM click first: coordinate clicks missed this button (stale iframe
+      // offset / wrong first match) and the modal then blocked every action
+      // while the loop churned dismissals forever.
+      try { b.click(); } catch (e) {}
       return { prompt: true, clicked: true, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
     })()`;
 
     for (const scope of ['player', 'main']) {
       let res = null;
+      let ctx = null;
       try {
         if (scope === 'player') {
-          const ctx = await this.activityContext();
+          ctx = await this.activityContext();
           if (!ctx) continue;
           res = await this.frameEval(ctx, expr);
         } else {
@@ -956,12 +1024,24 @@ class IReady {
       }
       if (res && res.prompt) {
         if (res.clicked) {
-          const px = res.x + (scope === 'player' ? this.offset.x : 0);
-          const py = res.y + (scope === 'player' ? this.offset.y : 0);
-          await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px, y: py });
-          await this.cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: px, y: py, button: 'left', buttons: 1, clickCount: 1 });
-          await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: px, y: py, button: 'left', buttons: 0, clickCount: 1 });
-          await sleep(700);
+          // Verify closure: if the DOM click somehow missed, fall back to a
+          // coordinate click so this cannot churn forever.
+          await sleep(600);
+          let still = false;
+          try {
+            const check = `(() => /are you still there/i.test(((document.body || {}).innerText) || ''))()`;
+            still = scope === 'player'
+              ? await this.frameEval(ctx, check)
+              : await this.mainEval(check);
+          } catch (e) { /* assume closed */ }
+          if (still) {
+            const px = res.x + (scope === 'player' ? this.offset.x : 0);
+            const py = res.y + (scope === 'player' ? this.offset.y : 0);
+            await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px, y: py });
+            await this.cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: px, y: py, button: 'left', buttons: 1, clickCount: 1 });
+            await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: px, y: py, button: 'left', buttons: 0, clickCount: 1 });
+            await sleep(700);
+          }
         }
         return true;
       }
