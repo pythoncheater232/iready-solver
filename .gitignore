@@ -1,0 +1,30 @@
+# Runtime / debug artifacts
+/question.png
+/recording.webm
+/recording2.webm
+/testresult.webp
+*.log
+logs/
+
+# Learned-problems memory (per-user, generated at runtime)
+/learned.json
+/learned.json.tmp
+
+# Chrome user-data directories (per-machine, contain sign-in sessions)
+/profile*
+!/profile**/README.md
+
+# Environment (real values never committed)
+.env
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Dependencies / builds
+node_modules/
+dist/
+release/
+*.vsix

@@ -1,0 +1,27 @@
+const { contextBridge, ipcRenderer } = require('electron/renderer')
+
+contextBridge.exposeInMainWorld("ixlSolver",{
+    sendUrl: (value) => ipcRenderer.send("url", value),
+    onUrlRequest: (callback) => ipcRenderer.on("url-request", (_event, value) => callback(value)),
+    sendLogin: (username, password) => ipcRenderer.send("login", username, password),
+    sendAIKey: (value) => ipcRenderer.send("ai-key", value),
+    sendStart: () => ipcRenderer.send("start"),
+    setOption: (name, value) => ipcRenderer.send("set-option", name, value),
+    onOptionChange: (callback) => ipcRenderer.on("option-change", (_event, name, value) => callback(name, !!value)),
+    sendStop: () => ipcRenderer.send("stop"),
+    openLogin: () => ipcRenderer.send("open-login"),
+    setProfile: (idx, dir, dirName, name1) => ipcRenderer.send("set-profile", idx, dir, dirName, name1),
+    setAccountIdx: (idx) => ipcRenderer.send("account-idx", idx),
+    openChromeLogin: () => ipcRenderer.send("open-chrome-login"),
+    listAccounts: () => ipcRenderer.invoke("list-accounts"),
+    setLocalConfig: (base, model) => ipcRenderer.send("set-local-config", base, model),
+    onInfo: (callback) => ipcRenderer.on("solve-info", (_event, value) => callback(value)),
+    onResult: (callback) => ipcRenderer.on("question-result", (_event, value) => callback(value)),
+    onStatus: (callback) => ipcRenderer.on("status", (_event, value) => callback(value)),
+    onQuestionStatus: (callback) => ipcRenderer.on("question-status", (_event, value) => callback(value)),
+    onLoginRequest: (callback) => ipcRenderer.on("login", (_event, value) => callback(value)),
+    onLoginResult: (callback) => ipcRenderer.on("login-result", (_event, value) => callback(value)),
+    onAIRequest: (callback) => ipcRenderer.on("ai-request", (_event, value) => callback(value)),
+    onAIError: (callback) => ipcRenderer.on("ai-error", (_event, value) => callback(value)),
+    onAIResult: (callback) => ipcRenderer.on("ai-result", (_event, value) => callback(value)),
+})

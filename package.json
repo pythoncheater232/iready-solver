@@ -1,0 +1,23 @@
+{
+  "name": "ixl-solver",
+  "version": "1.0.0",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.27.3",
+    "@google/generative-ai": "^0.21.0",
+    "puppeteer": "^23.8.0",
+    "puppeteer-extra": "^3.3.6",
+    "puppeteer-extra-plugin-stealth": "^2.11.2",
+    "ws": "^8.23.2"
+  },
+  "scripts": {
+    "start": "electron .",
+    "start:cli": "node iready-cli.js --loop",
+    "watch": "node iready-cli.js --watch",
+    "nogui": "node --env-file=.env index.js --nogui",
+    "build": "npx @electron/packager . IXLSolver --platform=win32"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.3.6",
+    "electron": "^33.2.0"
+  }
+}

@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&family=Montserrat:ital,wght@0,100..900;1,100..900&display=swap" rel="stylesheet">
+    <style>
+        *{
+            font-family: "JetBrains Mono",monospace;
+        }
+        body {
+            font-size: 16px;
+            height: 100vh;
+            margin: 0;
+            padding: 0;
+            background-color: white;
+            transform: scale(95%);
+            overflow: hidden;
+        }
+
+        @keyframes vineboom {
+            0% {
+                transform: scale(1);
+                opacity: 1;
+            }
+            100% {
+                transform: scale(1.5);
+                opacity: 0;
+            }
+        }
+    </style>
+    <title>i-Ready Solver</title>
+</head>
+<body>
+
+<div style=" text-align: center; min-height: 10%; height: auto; padding: 6px 0; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; align-items: center">
+    <h1 style="margin: 0;">i-Ready Solver</h1>
+    <h3 style="margin: 0; color: darkgray" id="question-status"></h3>
+    <div>
+        <button id="submit">Start</button>
+        <button id="stop">Stop</button>
+        <label for="account-select">Account:</label>
+        <select id="account-select">
+            <option value="0">Account 1</option>
+            <option value="1">Account 2 (sign in there)</option>
+            <option value="2">Clean Chrome (new sign-in)</option>
+            <option value="3">Account 4 (sign in there)</option>
+        </select>
+        <button id="open-login">Open Clever login</button>
+        <button id="open-chrome-login">Login Chrome</button>
+        <button id="settings">Settings</button>
+    </div>
+</div>
+
+<div style="height: 90%; width: 100%; display: flex; justify-content: space-between; align-items: center">
+    <div style="width: 50%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center">
+        <h1>Question Preview</h1>
+        <img style="border: black 5px solid; object-fit: contain;" id="image" width="400" height="300" alt="Question Preview">
+    </div>
+
+    <div style="gap: 10px; width: 25%; height: 100%; display: flex; justify-content: center; align-items: center; flex-direction: column; ">
+        <div style="height: 100%; width: 100%; background-color: lightgrey; display: flex; justify-content: start; align-items: center; flex-direction: column; text-align: center;">
+            <h2 style="background-color: green; color: white; width: 100%; height: 20%; margin: 0; text-align: center">Correct answers</h2>
+            <h1 id="info-qcount" style="margin: 0; color: gray; font-weight: 900; font-size: 60px; height: 80%; width: 100%; text-align: center;">0</h1>
+        </div>
+
+        <div style="height: 100%; width: 100%; background-color: lightgrey; display: flex; justify-content: start; align-items: center; flex-direction: column;">
+            <h2 style="background-color: orange; color: white; width: 100%; height: 20%; margin: 0; text-align: center">Smart Score</h2>
+            <h1 id="info-smartscore" style="margin: 0; color: gray; font-weight: 900; font-size: 60px; height: 80%; width: 100%; text-align: center;">—</h1>
+        </div>
+
+    </div>
+</div>
+
+<div id="settings-panel" style="display: none; position: absolute; bottom: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); z-index: 20; padding: 24px; box-sizing: border-box;">
+    <h1>Run options</h1>
+    <label><input type="checkbox" id="opt-auto-enter" checked> Enter a lesson automatically</label>
+    <label><input type="checkbox" id="opt-dismiss-idle" checked> Dismiss idle prompts</label>
+    <label><input type="checkbox" id="opt-retry-wrong" checked> Retry once on a wrong answer</label>
+    <label><input type="checkbox" id="opt-auto-advance" checked> Advance when a screen stops changing</label>
+    <div style="margin-top: 14px">
+        <label for="opt-local-base">Local model base URL:</label>
+        <input id="opt-local-base" type="text" size="34" placeholder="http://127.0.0.1:8010/v1">
+    </div>
+    <div style="margin-top: 6px">
+        <label for="opt-local-model">Local model name:</label>
+        <input id="opt-local-model" type="text" size="34" placeholder="qwen3.5-4b">
+    </div>
+    <p style="color:#444">Fast default: 8010 / qwen3.5-4b. Bigger GPU model: http://127.0.0.1:8080/v1 / qwen4-35b (vision, ~60s per question).</p>
+    <div style="margin-top: 10px">
+        <label for="opt-account-1">Account 1 label:</label>
+        <input id="opt-account-1" type="text" size="26" placeholder="e.g. Kid 1 / School A">
+    </div>
+    <div style="margin-top: 6px">
+        <label for="opt-account-2">Account 2 label:</label>
+        <input id="opt-account-2" type="text" size="26" placeholder="e.g. Kid 2 / School B">
+    </div>
+    <div style="margin-top: 10px">
+        <label for="opt-profile1-name">Account 1 Chrome profile:</label>
+        <input id="opt-profile1-name" type="text" size="20" placeholder="Profile 1">
+    </div>
+    <div style="margin-top: 10px">
+        <label for="opt-profile2-dir">Account 2 Chrome folder:</label>
+        <input id="opt-profile2-dir" type="text" size="40" placeholder="~/.local/share/iready-solver/profile2">
+    </div>
+    <div style="margin-top: 6px">
+        <label for="opt-profile2-name">Account 2 Chrome profile:</label>
+        <input id="opt-profile2-name" type="text" size="20" placeholder="Default">
+    </div>
+    <p style="color:#444">Account 1 and Account 2 are separate Chrome profiles (separate sign-in sessions). Switch accounts with the Account dropdown next to Open Clever login (folders/profiles are configured here in Settings), then use Open Clever login. First time on an account, sign in once in its Chrome window — it stays signed in after that. Profiles that carry school monitoring extensions (GoGuardian, Securly, Dyknow) block automation; the status line says so if you pick one.</p>
+    <button id="settings-close">Close</button>
+</div>
+
+<div id="wrong-boom" style="position: absolute; bottom: 0; width: 100%; height: 100%; display: none; justify-content: center; align-items: center; background-color: rgba(255,0,0,0.5);">
+    <h1 style="font-size: 100px">Wrong</h1>
+</div>
+
+<div id="loading" style="position: absolute; top: 0; left: 0; width: 100%; height: auto; padding: 6px 0; display: none; flex-direction: column; justify-content: center; align-items: center; background-color: rgba(255,255,255,0.94); border-bottom: 1px solid #ccc; pointer-events: none; z-index: 50">
+    <h1 style="font-size: 100px;">Loading</h1>
+    <h2 id="loading-status">Checking the saved i-Ready session</h2>
+</div>
+
+<div id="login-screen" style="z-index: 10; position: absolute; bottom: 0; width: 100%; height: 100%; display: none; flex-direction: column; justify-content: center; align-items: center; background-color: white; transform: scale(110%)">
+    <h1>Sign in in the browser window</h1>
+    <p>i-Ready is signed in through the persistent Chrome profile, not here.</p>
+    <button id="login-close">Close</button>
+</div>
+
+<div id="aikey-screen" style="z-index: 10; position: absolute; bottom: 0; width: 100%; height: 100%; display: none; flex-direction: column; justify-content: center; align-items: center; background-color: white; transform: scale(110%)">
+    <h1>Select your AI</h1>
+    <form id="aikey-form">
+        <label for="aiType">AI Type:</label>
+        <select id="aiType">
+            <option value="local">Local model</option>
+            <option value="claude">Claude</option>
+            <option value="gemini">Gemini</option>
+        </select>
+        <input type="password" id="aiKey" placeholder="API Key">
+        <button>Submit</button>
+    </form>
+    <p id="ai-hint" style="color:#b00; max-width:520px; text-align:center; margin: 12px 0 0;"></p>
+    <p style="color:#555; max-width:520px; text-align:center;">Tip: local base URL and model name can be changed anytime in Settings. Paste a URL in the box at the top to solve any app.</p>
+</div>
+
+    <script src="renderer.js"></script>
+</body>
+</html>
