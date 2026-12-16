@@ -54,6 +54,25 @@ function columnSum(a, b, weight) {
 }
 
 /**
+ * a's place-value pieces after regrouping for a − b: simulate borrows from
+ * the ones up (each column that is short takes 10x its weight from the next
+ * higher piece). E.g. 316 − 144 → [200, 110, 6]. A piece can go negative
+ * only when a < b, which callers treat as bail.
+ */
+function regroupedPieces(a, b, weights) {
+  const pieces = weights.map((w) => (Math.floor(a / w) % 10) * w);
+  for (let i = pieces.length - 1; i >= 0; i--) {
+    const w = weights[i];
+    const need = (Math.floor(b / w) % 10) * w;
+    if (pieces[i] < need && i > 0) {
+      pieces[i] += 10 * w;
+      pieces[i - 1] -= 10 * w;
+    }
+  }
+  return pieces;
+}
+
+/**
  * Return a ready-to-run plan for a recognised place-value screen, or null
  * when the layout is not one of those (then the model decides).
  */
@@ -308,15 +327,7 @@ function planMathScreen(screen) {
       const B = Number(sub[2]);
       const weights = [];
       for (let w = 1; w <= A; w *= 10) weights.unshift(w);
-      const digR = (n, w) => Math.floor(n / w) % 10;
-      const pieces = weights.map((w) => digR(A, w) * w);
-      for (let i = pieces.length - 1; i >= 0; i--) {
-        const w = weights[i];
-        if (pieces[i] < digR(B, w) * w && i > 0) {
-          pieces[i] += 10 * w;
-          pieces[i - 1] -= 10 * w;
-        }
-      }
+      const pieces = regroupedPieces(A, B, weights);
       const tailIdx = text.lastIndexOf(`${A} =`);
       if (tailIdx >= 0) {
         const chunks = text.slice(tailIdx + `${A} =`.length).split('+');
@@ -377,9 +388,13 @@ function planMathScreen(screen) {
 
   // Stacked-column boxes: "Now, subtract hundreds from hundreds, tens from
   // tens, and ones from ones" over A − B (or the addition twin). One box
-  // per column holds the digit difference. Borrowing screens (a negative
-  // column) bail to the model. Rows are matched positionally because on
-  // these screens the box aria-labels carry values, not place names.
+  // per column holds the digit difference. On borrowing screens the naive
+  // digit difference goes negative (316 − 144: tens 1 − 4), and bailing to
+  // the model there made it type the final difference (172) into the
+  // hundreds box — so compute columns from a's regrouped pieces instead
+  // ([200,110,6] − [100,40,4] = 100,70,2). Only a still-negative column
+  // (A < B) bails. Rows are matched positionally because on these screens
+  // the box aria-labels carry values, not place names.
   const colPhrase = text.match(/(subtract|add) hundreds from hundreds/i)
     || text.match(/(subtract|add) hundreds to hundreds/i);
   const colExpr = colPhrase && text.match(/(\d{1,7})\s*[+\u2212\u2013-]\s*(\d{1,7})/);
@@ -390,6 +405,10 @@ function planMathScreen(screen) {
     const places = PLACES.filter((p) => p.weight >= 1 && (/thousands/i.test(text) || p.weight < 1000));
     const digit = (n, w) => Math.floor(n / w) % 10;
     let values = places.map((p) => (isSub ? digit(A, p.weight) - digit(B, p.weight) : digit(A, p.weight) + digit(B, p.weight)) * p.weight);
+    if (isSub && values.some((v) => v < 0)) {
+      const pieces = regroupedPieces(A, B, places.map((p) => p.weight));
+      values = places.map((p, i) => pieces[i] - digit(B, p.weight) * p.weight);
+    }
     if (!values.some((v) => v < 0)) {
       const boxes = fields.slice().sort((a, b) => (a.y - b.y) || (a.x - b.x));
       const rows = [];
