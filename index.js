@@ -4,7 +4,7 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const { join } = require('node:path');
 const { ensureChrome, DEFAULT_PROFILE, DATA_DIR } = require('./engine/chrome');
-const { targets, connectBrowser, createTarget } = require('./engine/cdp');
+const { targets, connectBrowser, matchTargetForUrl } = require('./engine/cdp');
 const { IReady } = require('./sites/iready');
 const { runLoop } = require('./agent/runner');
 const { Memory } = require('./agent/memory');
@@ -24,6 +24,7 @@ let localBase = '';
 let localModel = '';
 let genericMode = false;
 let customUrl = '';
+let customInstructions = '';
 let activeTargetId = null;
 let activeProfileIdx = 0;
 let profile1Name = 'Profile 1';
@@ -165,6 +166,7 @@ async function startSolving() {
       baseUrl: ai === 'local' ? (localBase || undefined) : undefined,
       generic: genericMode,
       memory,
+      customInstructions,
       autoEnter: OPTIONS.autoEnter,
       dismissIdle: OPTIONS.dismissIdle,
       retryWrong: OPTIONS.retryWrong,
@@ -318,7 +320,10 @@ app.whenReady().then(async () => {
 
   ipcMain.on('start', () => { startSolving(); });
 
-  // Paste-a-URL mode: drive any site in the persistent Chrome profile.
+  // Paste-a-URL mode: drive the site the user already has open in the
+  // persistent Chrome profile. This never opens or navigates a tab: the
+  // user loads the site in that Chrome themselves, pastes its URL, and
+  // the app attaches to the matching open tab.
   ipcMain.on('solve-url', async (_event, raw) => {
     let url;
     try {
@@ -332,22 +337,32 @@ app.whenReady().then(async () => {
       send('question-status', 'Stop the current solve first');
       return;
     }
-    customUrl = url.href;
-    genericMode = true;
-    activeTargetId = null;
-    autoStarted = false;
-    try {
-      const slot = profileFor(activeProfileIdx);
-      await ensureChrome({ port: slot.port, profile: slot.dir, profileDirectory: slot.profileDirectory, headless: false, url: customUrl });
-      activeTargetId = await createTarget(slot.port, customUrl);
-      sessionReady = true;
+    const slot = profileFor(activeProfileIdx);
+    const list = await targets(slot.port).catch(() => []);
+    const tab = matchTargetForUrl(list, url.href);
+    if (!tab) {
       send('status', 'ready');
-      send('question-status', 'Opening ' + customUrl);
-      startSolving();
-    } catch (e) {
-      send('status', 'ready');
-      send('question-status', 'Could not open that site: ' + e.message);
+      send('question-status', 'That site is not open in this Chrome yet — open ' + url.href + ' there first, then press Solve this site again. Nothing was opened for you.');
+      return;
     }
+    try {
+      const { cdp: b } = await connectBrowser(slot.port);
+      await b.send('Target.activateTarget', { targetId: tab.id });
+      b.close();
+    } catch (e) { /* tab still usable without activation */ }
+    customUrl = tab.url || url.href;
+    genericMode = true;
+    activeTargetId = tab.id;
+    autoStarted = false;
+    sessionReady = true;
+    send('status', 'ready');
+    send('question-status', 'Using the tab already open: ' + customUrl);
+    startSolving();
+  });
+
+  // Free-text instructions from Settings, added to every model prompt.
+  ipcMain.on('set-custom-instructions', (_event, text) => {
+    customInstructions = String(text || '').trim().slice(0, 2000);
   });
   ipcMain.on('stop', () => {
     stopFlag = true;

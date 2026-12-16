@@ -53,7 +53,7 @@
         <button id="settings">Settings</button>
     </div>
     <div style="margin-top: 8px; display: flex; gap: 6px; align-items: center;">
-        <input id="site-url" type="text" size="54" placeholder="https://... paste any site URL to automate it">
+        <input id="site-url" type="text" size="54" placeholder="https://... paste the URL of a site already open in Chrome">
         <button id="solve-url">Solve this site</button>
     </div>
 </div>
@@ -93,6 +93,11 @@
         <input id="opt-local-model" type="text" size="34" placeholder="sparkx2.5-4b">
     </div>
     <p style="color:#444">Local gateway: http://127.0.0.1:8010/v1 with sparkx2.5-4b (text model). A vision model (name containing 35b/vl/vision) is sent the screenshot too.</p>
+    <div style="margin-top: 10px">
+        <label for="opt-custom-instructions">Custom instructions for the model:</label><br>
+        <textarea id="opt-custom-instructions" rows="4" cols="72" maxlength="2000" placeholder="e.g. Always pick the first matching option. Never click ads or pop-ups."></textarea>
+    </div>
+    <p style="color:#444">Saved automatically and added to every prompt — i-Ready runs and pasted-site runs alike. The deterministic place-value math screens are computed locally and ignore this.</p>
     <div style="margin-top: 10px">
         <label for="opt-account-1">Account 1 label:</label>
         <input id="opt-account-1" type="text" size="26" placeholder="e.g. Kid 1 / School A">

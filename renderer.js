@@ -249,6 +249,15 @@ if (localModelInput) {
   if (localStorage.getItem("aiModel") === "qwen3.5-4b") localStorage.setItem("aiModel", "sparkx2.5-4b")
   localModelInput.value = localStorage.getItem("aiModel") || "sparkx2.5-4b"
 }
+const customInstructionsInput = document.getElementById("opt-custom-instructions")
+if (customInstructionsInput) {
+  customInstructionsInput.value = localStorage.getItem("customInstructions") || ""
+  window.ixlSolver.setCustomInstructions(customInstructionsInput.value)
+  customInstructionsInput.addEventListener("input", () => {
+    localStorage.setItem("customInstructions", customInstructionsInput.value)
+    window.ixlSolver.setCustomInstructions(customInstructionsInput.value)
+  })
+}
 function saveLocalConfig() {
   const base = localBaseInput ? localBaseInput.value.trim() : ""
   const modelName = localModelInput ? localModelInput.value.trim() : ""

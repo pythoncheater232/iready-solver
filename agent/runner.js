@@ -20,7 +20,7 @@ function textFeedback(text) {
  * Read the current screen, ask the model for an action plan, replay it, and
  * report the grade. One screen per call.
  */
-async function answerOne(agent, { provider, apiKey, model, baseUrl, generic = false, memory = null, extraHint = '', attempt, onStatus, onInfo, dismissIdle = true }) {
+async function answerOne(agent, { provider, apiKey, model, baseUrl, generic = false, memory = null, customInstructions = '', extraHint = '', attempt, onStatus, onInfo, dismissIdle = true }) {
   if (dismissIdle) await agent.dismissIdle();
   if (agent.dismissFeedback) await agent.dismissFeedback().catch(() => {});
   let screen = await agent.readScreen();
@@ -69,7 +69,7 @@ async function answerOne(agent, { provider, apiKey, model, baseUrl, generic = fa
       if (onStatus) onStatus(`Asking the model… ${Math.round((Date.now() - startedAt) / 1000)}s`);
     }, 5000);
     try {
-      plan = await solve({ image, screen, provider, apiKey, attempt, model, baseUrl, memoryHint: [memory ? memory.hint(screen) : '', extraHint].filter(Boolean).join('\n') });
+      plan = await solve({ image, screen, provider, apiKey, attempt, model, baseUrl, memoryHint: [memory ? memory.hint(screen) : '', extraHint].filter(Boolean).join('\n'), customInstructions });
     } catch (e) {
       // A malformed reply (common from small models) must not kill the loop:
       // report it as a retryable failed action; the stuck guard still stops
@@ -210,6 +210,7 @@ async function runLoop(agent, options = {}) {
   const {
     provider, apiKey, model, baseUrl,
     generic = false,
+    customInstructions = '',
     memory = null,
     maxSteps = 250,
     autoEnter = true,
@@ -452,7 +453,7 @@ async function runLoop(agent, options = {}) {
 
     let result;
     try {
-      result = await answerOne(agent, { provider, apiKey, model, baseUrl, generic, memory, extraHint: incompleteHint, attempt, onStatus, onInfo, dismissIdle });
+      result = await answerOne(agent, { provider, apiKey, model, baseUrl, generic, memory, customInstructions, extraHint: incompleteHint, attempt, onStatus, onInfo, dismissIdle });
     } catch (e) {
       onStatus(`Solver error: ${e.message}`);
       return { stopped: 'error', error: e.message, solved };

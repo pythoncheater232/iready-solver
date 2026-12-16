@@ -45,7 +45,7 @@ function fieldsText(screen) {
   }).join('\n');
 }
 
-function buildUserText(screen, attempt, memoryHint) {  const controls = (screen.controls || []).slice(0, 160).map((c) => {
+function buildUserText(screen, attempt, memoryHint, customInstructions) {  const controls = (screen.controls || []).slice(0, 160).map((c) => {
     const base = { role: c.role, id: c.id, text: c.text, aria: c.aria, rect: { x: c.x, y: c.y, w: c.w, h: c.h } };
     if (c.options) base.options = c.options;
     if (c.value) base.value = c.value;
@@ -62,6 +62,7 @@ function buildUserText(screen, attempt, memoryHint) {  const controls = (screen.
     `CONTROLS:\n${JSON.stringify(controls)}`,
     attempt ? `PREVIOUS ATTEMPT WAS ${attempt.toUpperCase()}. Choose a different answer.` : '',
     memoryHint ? `MEMORY FROM PREVIOUS SOLVES:\n${memoryHint}` : '',
+    customInstructions ? `CUSTOM INSTRUCTIONS FROM THE USER — follow these on every question unless they conflict with the rules above:\n${customInstructions}` : '',
   ].filter(Boolean).join('\n\n');
 }
 
@@ -118,7 +119,7 @@ function parsePlan(text) {
   return obj;
 }
 
-async function solveWithClaude({ image, screen, apiKey, attempt, model, memoryHint }) {
+async function solveWithClaude({ image, screen, apiKey, attempt, model, memoryHint, customInstructions }) {
   const client = new Anthropic({ apiKey });
   const msg = await client.messages.create({
     model: model || 'claude-3-5-sonnet-latest',
@@ -128,7 +129,7 @@ async function solveWithClaude({ image, screen, apiKey, attempt, model, memoryHi
     messages: [{
       role: 'user',
       content: [
-        { type: 'text', text: buildUserText(screen, attempt, memoryHint) },
+        { type: 'text', text: buildUserText(screen, attempt, memoryHint, customInstructions) },
         { type: 'image', source: { type: 'base64', media_type: 'image/png', data: image } },
       ],
     }],
@@ -140,7 +141,7 @@ async function solveWithClaude({ image, screen, apiKey, attempt, model, memoryHi
 // returns 404; we move to the next instead of failing the whole solve.
 const GEMINI_MODELS = ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-1.5-flash'];
 
-async function solveWithGemini({ image, screen, apiKey, attempt, model, memoryHint }) {
+async function solveWithGemini({ image, screen, apiKey, attempt, model, memoryHint, customInstructions }) {
   const genAI = new GoogleGenerativeAI(apiKey);
   const candidates = [model, ...GEMINI_MODELS].filter(Boolean);
   const seen = new Set();
@@ -155,7 +156,7 @@ async function solveWithGemini({ image, screen, apiKey, attempt, model, memoryHi
         generationConfig: { temperature: 0, responseMimeType: 'application/json' },
       });
       const result = await m.generateContent([
-        buildUserText(screen, attempt, memoryHint),
+        buildUserText(screen, attempt, memoryHint, customInstructions),
         { inlineData: { mimeType: 'image/png', data: image } },
       ]);
       return parsePlan(result.response.text());
@@ -169,11 +170,12 @@ async function solveWithGemini({ image, screen, apiKey, attempt, model, memoryHi
   throw lastError;
 }
 
-async function solve({ image, screen, provider, apiKey, attempt, model, baseUrl, memoryHint }) {
+async function solve({ image, screen, provider, apiKey, attempt, model, baseUrl, memoryHint, customInstructions }) {
   if (!apiKey) throw new Error('missing API key');
-  if (provider === 'claude') return solveWithClaude({ image, screen, apiKey, attempt, model, memoryHint });
-  if (provider === 'gemini') return solveWithGemini({ image, screen, apiKey, attempt, model, memoryHint });
-  if (provider === 'local') return solveWithLocal({ image, screen, apiKey, attempt, model, baseUrl, memoryHint });
+  const instructions = String(customInstructions || '').trim().slice(0, 2000);
+  if (provider === 'claude') return solveWithClaude({ image, screen, apiKey, attempt, model, memoryHint, customInstructions: instructions });
+  if (provider === 'gemini') return solveWithGemini({ image, screen, apiKey, attempt, model, memoryHint, customInstructions: instructions });
+  if (provider === 'local') return solveWithLocal({ image, screen, apiKey, attempt, model, baseUrl, memoryHint, customInstructions: instructions });
   throw new Error(`unknown provider: ${provider}`);
 }
 
@@ -212,7 +214,7 @@ Rules:
 - If a previous attempt was marked incorrect, choose a different answer.
 - No prose outside the JSON.`;
 
-async function solveWithLocal({ image, screen, apiKey, attempt, model, baseUrl, memoryHint }) {
+async function solveWithLocal({ image, screen, apiKey, attempt, model, baseUrl, memoryHint, customInstructions }) {
   // Default: the fast keyed 8010 gateway (4B, ~10s/question, proven live).
   // Choosing the 35B in GUI Settings (base http://127.0.0.1:8080/v1, model
   // qwen4-35b) enables vision + low reasoning effort, with the 8010 gateway
@@ -234,7 +236,7 @@ async function solveWithLocal({ image, screen, apiKey, attempt, model, baseUrl, 
     if (tried.has(key)) continue;
     tried.add(key);
     try {
-      const userText = buildUserText(screen, attempt, memoryHint);
+      const userText = buildUserText(screen, attempt, memoryHint, customInstructions);
       const body = {
         model: a.model,
         temperature: 0,

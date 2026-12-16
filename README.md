@@ -136,14 +136,18 @@ npm start
 5. **Stop** halts after the current screen.
 
 Settings let you toggle auto-enter, idle-prompt dismissal, retry-on-wrong, and
-auto-advance, plus the local model base URL/name.
+auto-advance, plus the local model base URL/name. The **Custom instructions**
+box in Settings adds your own free-text rules to every prompt (saved
+automatically; the deterministic place-value math screens ignore it).
 
 ### Paste any site URL
 
 The **Solve this site** box drives the app at any web page, not just i-Ready.
-Paste an `http`/`https` URL, press **Solve this site**, and the app opens it in
-the persistent Chrome profile, attaches to that tab, and runs the same
-read -> plan -> act loop on it. This uses generic mode: the page is treated as
+First open the site yourself in the app's Chrome window, then paste its
+`http`/`https` URL here and press **Solve this site**. The app attaches to
+that already-open tab — it never opens or navigates a tab for you — and runs
+the same read -> plan -> act loop on it. If the URL is not open in that
+Chrome, it says so and does nothing. This uses generic mode: the page is treated as
 a normal page (no i-Ready player-frame assumptions), so it works for quizzes,
 forms, and other sites that render questions as text fields and buttons.
 

@@ -198,4 +198,25 @@ async function scanTabs(ports) {
   return out;
 }
 
-module.exports = { CDP, devtoolsVersion, targets, connectBrowser, connectPage, connectTarget, createTarget, flattenFrames, listTabs, scanTabs };
+/**
+ * The already-open page tab for `url`: exact URL match first (ignoring
+ * hash and a trailing slash). With exactly one http(s) page open, that
+ * tab is the loaded site even if the pasted URL differs in query params.
+ * Nothing is ever created here — matching an open tab is the point.
+ */
+function matchTargetForUrl(list, url) {
+  const pages = (list || []).filter((t) => t.type === 'page' && /^https?:/i.test(t.url || ''));
+  if (!pages.length) return null;
+  const norm = (u) => {
+    try {
+      const x = new URL(u);
+      x.hash = '';
+      if (x.pathname.length > 1 && x.pathname.endsWith('/')) x.pathname = x.pathname.slice(0, -1);
+      return x.href;
+    } catch (e) { return String(u || ''); }
+  };
+  const want = norm(url);
+  return pages.find((t) => norm(t.url) === want) || (pages.length === 1 ? pages[0] : null);
+}
+
+module.exports = { CDP, devtoolsVersion, targets, connectBrowser, connectPage, connectTarget, createTarget, flattenFrames, listTabs, scanTabs, matchTargetForUrl };
