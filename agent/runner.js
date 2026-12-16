@@ -1,6 +1,7 @@
 // Solves whatever i-Ready screen is in front of it, one screen at a time.
 // Used by both the CLI and the Electron UI so the logic exists once.
 const { solve } = require('./llm');
+const { planMathScreen } = require('../sites/iready-math');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -22,7 +23,14 @@ function textFeedback(text) {
 async function answerOne(agent, { provider, apiKey, model, baseUrl, generic = false, memory = null, extraHint = '', attempt, onStatus, onInfo, dismissIdle = true }) {
   if (dismissIdle) await agent.dismissIdle();
   if (agent.dismissFeedback) await agent.dismissFeedback().catch(() => {});
-  const screen = await agent.readScreen();
+  let screen = await agent.readScreen();
+  if (screen.hasModal && agent.dismissModals) {
+    // A modal (Settings / idle prompt) covers the question: every click and
+    // keystroke would hit the backdrop. Close it before reading again.
+    if (onStatus) onStatus('Closing a dialog over the question');
+    await agent.dismissModals().catch(() => {});
+    screen = await agent.readScreen();
+  }
   if (screen.scope !== 'player' && !generic) return { skipped: 'not-in-player', screen };
 
   // Learned problems replay instantly: no screenshot, no model call.
@@ -37,6 +45,15 @@ async function answerOne(agent, { provider, apiKey, model, baseUrl, generic = fa
     }
   }
   let image = null;
+  if (!plan && !generic) {
+    // Place-value screens have an exact answer; compute it locally instead
+    // of asking a small model that copies the visible digits.
+    const mathPlan = planMathScreen(screen);
+    if (mathPlan) {
+      plan = mathPlan;
+      if (onStatus) onStatus(`Math: ${mathPlan.reason}`);
+    }
+  }
   if (!plan) {
     if (onStatus) onStatus('Reading screen');
     image = await agent.screenshot();
@@ -65,9 +82,10 @@ async function answerOne(agent, { provider, apiKey, model, baseUrl, generic = fa
   }
   if (onStatus) onStatus(plan.reason ? `Plan: ${plan.reason}` : 'Applying plan');
 
-  // The idle prompt can appear during the (slow) model call and would
-  // obscure the page the actions are about to hit: dismiss it again.
-  if (dismissIdle) await agent.dismissIdle();
+  // A modal can appear during the (slow) model call and would obscure the
+  // page the actions are about to hit: close it before replaying the plan.
+  if (agent.dismissModals) await agent.dismissModals().catch(() => {});
+  else if (dismissIdle) await agent.dismissIdle();
 
   // One flaky action (e.g. a dropdown that opened slowly) must not kill the
   // loop: record it, keep applying the rest, and let the caller retry the
@@ -310,6 +328,14 @@ async function runLoop(agent, options = {}) {
 
     if (dismissIdle && (await agent.dismissIdle())) onStatus('Dismissed idle prompt');
 
+    // A Settings panel or other modal covers the question: clicks and
+    // keystrokes hit the backdrop, so every "answer" silently failed.
+    if (agent.dismissModals && (await agent.dismissModals().catch(() => false))) {
+      onStatus('Dismissed a dialog over the question');
+      await sleep(700);
+      continue;
+    }
+
     // Feedback panel open (little × at the bottom): exit it immediately and
     // re-read — the next part is underneath. Never burn model calls or the
     // stuck guard on a screen that is only showing feedback.
@@ -336,6 +362,17 @@ async function runLoop(agent, options = {}) {
         await sleep(6000);
         continue;
       }
+    }
+    // i-Ready's generic error page ("Hmmm. Looks like there's a problem here.
+    // Try tapping the Go button.") appears when the dashboard/session fails to
+    // load. Click its GO button to retry instead of treating it as a dead
+    // screen; fall back to a reload if the button is not found.
+    if (!generic && /there'?s a problem here|try tapping the go button/i.test(screen.text || '')) {
+      onStatus('i-Ready error page — clicking GO to retry');
+      const clicked = await agent.clickTextDom('GO').catch(() => false);
+      if (!clicked) await agent.cdp.send('Page.reload').catch(() => {});
+      await sleep(3000);
+      continue;
     }
     if (!generic && (screen.scope !== 'player' || !meaningful(screen))) {
       if (!autoEnter) return { stopped: 'not-in-lesson', solved };
@@ -453,7 +490,17 @@ async function runLoop(agent, options = {}) {
     } else if (feedback === 'incorrect') {
       incompleteHint = '';
       onResult(false);
-      if (attempt === 'incorrect') {
+      // After grading, i-Ready disables the math boxes. Retyping is ignored,
+      // so a "retry" would submit the same answer forever. Move on instead.
+      const after = await read();
+      const locked = (after.controls || []).some((c) =>
+        (c.role === 'textbox' || c.tag === 'input') && c.disabled);
+      if (locked) {
+        onStatus('Wrong answer; screen locked — moving on');
+        attempt = null;
+        if (autoAdvance) await agent.advance();
+        await sleep(1500);
+      } else if (attempt === 'incorrect') {
         onStatus('Wrong twice; moving on');
         attempt = null;
         if (autoAdvance) await agent.advance();

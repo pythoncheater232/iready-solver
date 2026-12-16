@@ -35,18 +35,44 @@ const SCREEN_EXPR = `(() => {
     if (!vis(el)) continue;
     // Never offer lesson-exit/idle controls to the model: one wrong click
     // leaves the lesson. The idle prompt is handled programmatically.
-    if (el.id === 'leave-lesson-button' || el.id === 'top-bar-close-button' || el.id === 'keep-working-button') continue;
+    // The lesson menu only opens the Settings modal, which covers the
+    // question and blocks every click, so it is never a useful target.
+    if (el.id === 'leave-lesson-button' || el.id === 'top-bar-close-button'
+      || el.id === 'keep-working-button' || el.id === 'menu-btn') continue;
     const rr = el.getBoundingClientRect();
     if (rr.x < -60 || rr.y < -60 || rr.x > window.innerWidth + 400 || rr.y > window.innerHeight + 400) continue;
     const role = el.getAttribute('role') || el.tagName.toLowerCase();
     const id = el.id || null;
+    // Math boxes are containers: the real editable input is nested and is
+    // disabled until the box is activated. Read the *live* input value, not
+    // a stale aria-label, so the model never answers from an old value.
+    const inner = (el.matches && el.matches('input,textarea'))
+      ? el
+      : (el.querySelector ? el.querySelector('input,textarea,[contenteditable="true"]') : null);
+    // The editable input can be a *sibling* of the element carrying the id
+    // (i-Ready's entry box wraps an input and a math-field overlay). Fall
+    // back to the input at the same screen position.
+    let live = inner;
+    if (!live) {
+      const q = el.getBoundingClientRect();
+      const cx = q.x + q.width / 2, cy = q.y + q.height / 2;
+      live = Array.from(document.querySelectorAll('input,textarea,[contenteditable="true"]')).find((i) => {
+        const r = i.getBoundingClientRect();
+        return Math.abs(r.x + r.width / 2 - cx) < 10 && Math.abs(r.y + r.height / 2 - cy) < 10;
+      }) || null;
+    }
+    const liveValue = live && live.value !== undefined ? String(live.value).slice(0, 60)
+      : (el.value !== undefined ? String(el.value).slice(0, 60) : undefined);
     const c = {
       id, role, tag: el.tagName.toLowerCase(), ...rect(el),
       text: txt(el).slice(0, 120) || undefined,
       aria: el.getAttribute('aria-label') || undefined,
       name: el.getAttribute('name') || undefined,
       type: el.getAttribute('type') || undefined,
-      value: el.value !== undefined ? String(el.value).slice(0, 60) : undefined,
+      value: liveValue,
+      empty: liveValue === '' || undefined,
+      disabled: (el.disabled === true || (live && live.disabled === true)
+        || el.getAttribute('aria-disabled') === 'true') || undefined,
       checked: el.getAttribute('aria-checked') || undefined,
       expanded: el.getAttribute('aria-expanded') || undefined,
       draggable: el.draggable === true || el.getAttribute('draggable') === 'true' || undefined,
@@ -66,17 +92,61 @@ const SCREEN_EXPR = `(() => {
     .map((m) => m.textContent.replace(/\\s+/g, ' ').trim()).filter(Boolean).slice(0, 40);
 
   const fb = (sel) => Array.from(document.querySelectorAll(sel)).some(vis);
+  const modalIds = ['settingsPanel-modal', 'ayst-modal'];
+  const hasModal = modalIds.some((id) => { const m = document.getElementById(id); return Boolean(m && vis(m)); })
+    || Array.from(document.querySelectorAll('.ReactModal__Overlay,[aria-modal="true"]'))
+      .some((m) => vis(m) && !/lesson-start|resume/i.test(m.id || ''));
 
   return {
     url: location.href,
     text: docText.slice(0, 9000),
     math,
     controls: controls.slice(0, 220),
+    hasModal,
     feedback: { correct: fb('.correct-feedback-icon'), incorrect: fb('.incorrect-feedback-icon') },
     hasCheck: Array.from(document.querySelectorAll('button,[role=button]'))
       .some((b) => /check answer|submit|check|done/i.test((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')) && vis(b)),
   };
 })()`;
+
+// Close a modal that covers the question (Settings panel, generic React
+// modal). Only safe cancel/close controls are used: never GO/NEXT/leave.
+const MODAL_EXPR = `(() => {
+  const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+    return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05; };
+  const label = (b) => (((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')).replace(/\\s+/g, ' ').trim());
+  const safe = (b) => /^(cancel|close|×|x)$/i.test(label(b)) || /cancel|close/i.test(b.getAttribute('aria-label') || '');
+  const settings = document.getElementById('settingsPanel-modal');
+  if (settings && vis(settings)) {
+    const b = Array.from(settings.querySelectorAll('button,[role=button]')).find(safe);
+    if (b) { b.click(); return { clicked: true, what: 'settings' }; }
+    return { clicked: false, what: 'settings' };
+  }
+  for (const ov of document.querySelectorAll('.ReactModal__Overlay,[aria-modal="true"]')) {
+    if (!vis(ov)) continue;
+    const clue = (ov.id || '') + ' ' + String(ov.className || '') + ' ' + (ov.innerText || '');
+    if (/lesson-start|resume|are you still there|lesson complete|section complete/i.test(clue)) continue;
+    const b = Array.from(ov.querySelectorAll('button,[role=button]')).find(safe);
+    if (b) { b.click(); return { clicked: true, what: 'modal' }; }
+  }
+  return { clicked: false };
+})()`;
+
+// Shared page-side helper: find the real editable input behind a control.
+// i-Ready often renders the textbox and its <input> as siblings at the same
+// rect, so querySelector alone misses it.
+const FIND_INPUT_FN = `(node) => {
+  if (!node) return null;
+  if (node.matches && node.matches('input,textarea,[contenteditable="true"]')) return node;
+  const own = node.querySelector && node.querySelector('input,textarea,[contenteditable="true"]');
+  if (own) return own;
+  const r = node.getBoundingClientRect();
+  const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+  const near = (i) => { const q = i.getBoundingClientRect();
+    return Math.abs(q.x + q.width / 2 - cx) < 10 && Math.abs(q.y + q.height / 2 - cy) < 10; };
+  return Array.from(document.querySelectorAll('input,textarea,[contenteditable="true"]')).find(near)
+    || (node.parentElement ? node.parentElement.querySelector('input,textarea') : null);
+}`;
 
 const OFFSET_EXPR = (needle) => `(() => {
   const f = Array.from(document.querySelectorAll('iframe')).find((x) => (x.src || '').includes(${JSON.stringify(needle)}));
@@ -116,7 +186,7 @@ class IReady {
     this.offset = { x: 0, y: 0 };
   }
 
-  async connect(targetId) {
+  async connect(targetId, pageMatch) {
     let chosen = targetId;
     if (!chosen) {
       // Prefer a lesson tab over a stray login tab when several are open.
@@ -157,7 +227,8 @@ class IReady {
         got.cdp.close();
       } catch (e) { /* fall through to scan */ }
     }
-    const { cdp, target } = await connectPage(this.port, /i-ready|about:blank/);
+    const match = pageMatch instanceof RegExp ? pageMatch : /i-ready|about:blank/;
+    const { cdp, target } = await connectPage(this.port, match);
     this.cdp = cdp;
     this.target = target;
     return this;
@@ -224,6 +295,13 @@ class IReady {
     });
     if (r.exceptionDetails) throw new Error(describeException(r.exceptionDetails));
     return r.result.value;
+  }
+
+  /** Evaluate in the i-Ready player frame when it exists, else the main page. */
+  async runIn(expression) {
+    let ctx = null;
+    try { ctx = await this.playerContext(); } catch (e) { /* no player frame */ }
+    return ctx ? this.frameEval(ctx, expression) : this.mainEval(expression);
   }
 
   /** Offset of the player iframe inside the page, for coordinate mapping. */
@@ -346,6 +424,121 @@ class IReady {
     await sleep(80);
   }
 
+  /** Select the whole focused field (Ctrl+A / Cmd+A). Inserting text after
+   * this replaces the old value instead of appending to it. */
+  async selectAll() {
+    const modifiers = process.platform === 'darwin' ? 4 : 2;
+    await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, modifiers });
+    await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, modifiers });
+    await sleep(40);
+  }
+
+  /** Live state of a control's real editable element (math boxes wrap one). */
+  async fieldState(controlId) {
+    return this.runIn(`(() => {
+      const findInput = ${FIND_INPUT_FN};
+      const el = document.getElementById(${JSON.stringify(controlId)});
+      if (!el) return { found: false };
+      const inp = findInput(el);
+      if (!inp) return { found: true, editable: false };
+      return { found: true, editable: true, value: inp.value, disabled: inp.disabled === true,
+        focused: document.activeElement === inp, tag: inp.tagName };
+    })()`);
+  }
+
+  /** Make an answer box editable. i-Ready math boxes keep their inner input
+   * disabled until the box is clicked; a plain Input.insertText is ignored
+   * while that is true. */
+  async activateField(controlId) {
+    let st = await this.fieldState(controlId).catch(() => null);
+    if (!st || !st.found) return st;
+    if (st.editable && !st.disabled && st.focused) return st;
+    try { await this.clickControl(controlId); } catch (e) { /* DOM fallback below */ }
+    await sleep(200);
+    st = await this.fieldState(controlId).catch(() => st);
+    if (st && st.editable && !st.disabled) {
+      await this.runIn(`(() => {
+        const findInput = ${FIND_INPUT_FN};
+        const el = document.getElementById(${JSON.stringify(controlId)});
+        const inp = el && findInput(el);
+        if (inp) { try { inp.focus(); } catch (e) { } }
+        return true;
+      })()`).catch(() => {});
+      return this.fieldState(controlId).catch(() => st);
+    }
+    await this.runIn(`(() => {
+      const findInput = ${FIND_INPUT_FN};
+      const el = document.getElementById(${JSON.stringify(controlId)});
+      if (!el) return false;
+      const inp = findInput(el);
+      const target = inp || el;
+      const r = target.getBoundingClientRect();
+      const down = { bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0, buttons: 1 };
+      const up = Object.assign({}, down, { buttons: 0 });
+      const fire = (type, opts) => { try {
+        target.dispatchEvent(/pointer/.test(type) ? new PointerEvent(type, opts) : new MouseEvent(type, opts));
+      } catch (e) { } };
+      fire('pointerdown', down); fire('mousedown', down);
+      fire('pointerup', up); fire('mouseup', up); fire('click', up);
+      if (inp) { try { inp.focus(); } catch (e) { } }
+      return true;
+    })()`).catch(() => {});
+    await sleep(250);
+    return this.fieldState(controlId).catch(() => st);
+  }
+
+  /** Replace the focused field's value (select-all, delete, then insert). */
+  async replaceText(text) {
+    const wanted = text === undefined || text === null ? '' : String(text);
+    await this.selectAll();
+    await this.pressKey('Backspace');
+    if (wanted) await this.typeText(wanted);
+    await sleep(120);
+    return wanted;
+  }
+
+  /** Widget fallback: drive the value through React's own input tracker. */
+  async setFieldNative(controlId, value) {
+    return this.runIn(`(() => {
+      const findInput = ${FIND_INPUT_FN};
+      const el = document.getElementById(${JSON.stringify(controlId)});
+      if (!el) return false;
+      const inp = findInput(el);
+      if (!inp) return false;
+      const proto = inp.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+      try { desc && desc.set ? desc.set.call(inp, ${JSON.stringify(String(value))}) : (inp.value = ${JSON.stringify(String(value))}); }
+      catch (e) { return false; }
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      return inp.value;
+    })()`);
+  }
+
+  /** Dismiss the idle prompt and any modal covering the question. Returns
+   * true when something was closed. */
+  async dismissModals() {
+    let acted = false;
+    try { if (await this.dismissIdle()) acted = true; } catch (e) { /* no prompt */ }
+    const runModal = async (scope) => {
+      try {
+        if (scope === 'player') {
+          const ctx = await this.playerContext();
+          if (!ctx) return false;
+          const res = await this.frameEval(ctx, MODAL_EXPR);
+          if (res && res.clicked) { await sleep(700); return true; }
+        } else {
+          const res = await this.mainEval(MODAL_EXPR);
+          if (res && res.clicked) { await sleep(700); return true; }
+        }
+      } catch (e) { /* try next scope */ }
+      return false;
+    };
+    if (await runModal('player')) acted = true;
+    else if (await runModal('main')) acted = true;
+    return acted;
+  }
+
   async scroll(dy, dx = 0) {
     await this.cdp.send('Input.dispatchMouseEvent', {
       type: 'mouseWheel', x: Math.round(600 + this.offset.x), y: Math.round(400 + this.offset.y), deltaX: dx, deltaY: dy,
@@ -357,6 +550,16 @@ class IReady {
   async clickControl(id) {
     if (['leave-lesson-button', 'top-bar-close-button', 'keep-working-button'].includes(id)) {
       throw new Error(`refusing to click ${id}`);
+    }
+    // Models sometimes pass a rectangle ("358,7,41,46") where a control id
+    // belongs. That is still a usable click target: click its center.
+    const asRect = String(id).match(/^\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*$/);
+    if (asRect) {
+      const x = Number(asRect[1]) + Math.round(Number(asRect[3]) / 2);
+      const y = Number(asRect[2]) + Math.round(Number(asRect[4]) / 2);
+      await this.click(x, y);
+      await sleep(250);
+      return { x, y, w: Number(asRect[3]), h: Number(asRect[4]) };
     }
     let ctx = null;
     try { ctx = await this.playerContext(); } catch (e) { /* no player frame */ }
@@ -454,10 +657,28 @@ class IReady {
     return option.text;
   }
 
-  /** Type into the currently focused field, or click a control first. */
+  /** Type into a control, replacing whatever it already holds. Never append:
+   * appending turned "1" then "4" into "14" in i-Ready's ones box and every
+   * retry compounded the wrong answer. */
   async typeInto(controlId, text) {
-    if (controlId) await this.clickControl(controlId);
-    await this.typeText(text);
+    const wanted = text === undefined || text === null ? '' : String(text);
+    if (controlId) {
+      const st = await this.activateField(controlId);
+      if (!st || !st.found) throw new Error(`control ${controlId} not found`);
+      if (st.editable === false) throw new Error(`control ${controlId} has no editable field`);
+    }
+    await this.replaceText(wanted);
+    let now = controlId ? await this.fieldState(controlId).catch(() => null) : null;
+    if (controlId && now && now.editable && String(now.value) !== wanted) {
+      // Keyboard input ignored (some widgets only accept their own keypad):
+      // set the value through React's input tracker and fire input/change.
+      await this.setFieldNative(controlId, wanted);
+      now = await this.fieldState(controlId).catch(() => now);
+    }
+    if (controlId && now && now.editable && wanted && String(now.value) === '') {
+      throw new Error(`typing into ${controlId} did not take`);
+    }
+    return now ? now.value : wanted;
   }
 
   /** Execute one model action. Unknown types throw, so the caller can report them. */
@@ -475,8 +696,13 @@ class IReady {
           return this.click(hit.x + Math.round(hit.w / 2), hit.y + Math.round(hit.h / 2));
         }
         return this.click(action.x, action.y);
-      case 'select':
+      case 'select': {
+        // Some local models emit "select" for a text box. If the target is
+        // editable, type the value instead of opening a dropdown.
+        const st = action.controlId ? await this.fieldState(action.controlId).catch(() => null) : null;
+        if (st && st.editable) return this.typeInto(action.controlId, action.option);
         return this.selectOption(action.controlId, action.option);
+      }
       case 'type':
         return this.typeInto(action.controlId, action.text);
       case 'key':

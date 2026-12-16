@@ -32,8 +32,20 @@ Rules:
 - If a previous attempt was marked incorrect, look at what was selected and choose differently.
 - No prose outside the JSON.`;
 
-function buildUserText(screen, attempt, memoryHint) {
-  const controls = (screen.controls || []).slice(0, 160).map((c) => {
+/** Compact list of answer fields: current value plus EMPTY/DISABLED flags,
+ * so a text-only model never has to guess which boxes still need an answer. */
+function fieldsText(screen) {
+  const fields = (screen.controls || []).filter((c) =>
+    c.role === 'textbox' || c.role === 'combobox' || c.tag === 'input' || c.tag === 'textarea');
+  if (!fields.length) return '(none)';
+  return fields.map((c) => {
+    const value = c.value !== undefined ? c.value : (c.text || '');
+    const flags = [value === '' ? 'EMPTY' : '', c.disabled ? 'DISABLED' : ''].filter(Boolean).join(' ');
+    return `- ${c.role} id=${c.id || '(none)'} value=${JSON.stringify(value)}${flags ? ' ' + flags : ''}`;
+  }).join('\n');
+}
+
+function buildUserText(screen, attempt, memoryHint) {  const controls = (screen.controls || []).slice(0, 160).map((c) => {
     const base = { role: c.role, id: c.id, text: c.text, aria: c.aria, rect: { x: c.x, y: c.y, w: c.w, h: c.h } };
     if (c.options) base.options = c.options;
     if (c.value) base.value = c.value;
@@ -45,6 +57,7 @@ function buildUserText(screen, attempt, memoryHint) {
   return [
     `SCREEN TEXT:\n${screen.text || ''}`,
     `MATH TEXT: ${(screen.math || []).join(' | ')}`,
+    `ANSWER FIELDS:\n${fieldsText(screen)}`,
     `HAS CHECK BUTTON: ${Boolean(screen.hasCheck)}`,
     `CONTROLS:\n${JSON.stringify(controls)}`,
     attempt ? `PREVIOUS ATTEMPT WAS ${attempt.toUpperCase()}. Choose a different answer.` : '',
@@ -188,7 +201,12 @@ Allowed actions:
 Rules:
 - Read the question from SCREEN TEXT and MATH TEXT. Work out the correct answer.
 - Prefer select/click by controlId; use coordinates only when no control matches.
+- controlId MUST be copied exactly from CONTROLS. Never invent an id and never put a rectangle like "358,7,41,46" in controlId; for a rectangle use {"type":"click","x":..,"y":..}.
 - Answer EVERY blank and EVERY part of the question. Screens often have multiple parts (e.g. choose an expression AND type a product). If any textbox/math-field is empty or any combobox says "Select an Answer", fill it too before finishing.
+- ANSWER FIELDS lists each field with its CURRENT value. A field whose value is "" is EMPTY and must be filled. A field that already shows a number is already answered — do not retype the same number and do not append to it.
+- PLACE-VALUE / SPLIT-ADDITION: when a number is split into hundreds+tens+ones and empty boxes sit under the Hundreds / Tens / Ones headings, each box wants the SUM of that column, not the digits printed above it. Example: 521 + 314 -> 500+300=800, 20+10=30, 1+4=5, so type 800, 30, 5. Never put two digits in a ones box (a ones sum is 0-9).
+- Compute the arithmetic yourself. Never copy numbers that are already printed in the question.
+- If a Settings or "Are you still there?" dialog is open, close it first (CANCEL / KEEP WORKING).
 - NEVER use commas in a numeric answer (write 160000, not 160,000): i-Ready rejects answers containing commas.
 - If HAS CHECK BUTTON is true, click the Done/Check/Submit control last; otherwise the answer grades automatically after the last change.
 - If a previous attempt was marked incorrect, choose a different answer.
@@ -200,13 +218,13 @@ async function solveWithLocal({ image, screen, apiKey, attempt, model, baseUrl, 
   // qwen4-35b) enables vision + low reasoning effort, with the 8010 gateway
   // as automatic fallback because llama-swap is shared and can evict it.
   const primaryBase = (baseUrl || process.env.LOCAL_AI_BASE || 'http://127.0.0.1:8010/v1').replace(/\/+$/, '');
-  const primaryModel = model || process.env.LOCAL_AI_MODEL || 'qwen3.5-4b';
+  const primaryModel = model || process.env.LOCAL_AI_MODEL || 'sparkx2.5-4b';
   const visionCapable = /35b|gemma|vl|vision/i.test(primaryModel);
   const attempts = [];
   if (visionCapable && image) attempts.push({ base: primaryBase, model: primaryModel, withImage: true, timeout: 240000 });
   attempts.push({ base: primaryBase, model: primaryModel, withImage: false, timeout: primaryBase.includes(':8010') ? 120000 : 240000 });
   if (!primaryBase.includes(':8010')) {
-    attempts.push({ base: 'http://127.0.0.1:8010/v1', model: 'qwen3.5-4b', withImage: false, timeout: 120000 });
+    attempts.push({ base: 'http://127.0.0.1:8010/v1', model: 'sparkx2.5-4b', withImage: false, timeout: 120000 });
   }
 
   let lastError = null;

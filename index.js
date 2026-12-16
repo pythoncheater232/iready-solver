@@ -4,7 +4,7 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const { join } = require('node:path');
 const { ensureChrome, DEFAULT_PROFILE, DATA_DIR } = require('./engine/chrome');
-const { targets, connectBrowser } = require('./engine/cdp');
+const { targets, connectBrowser, createTarget } = require('./engine/cdp');
 const { IReady } = require('./sites/iready');
 const { runLoop } = require('./agent/runner');
 const { Memory } = require('./agent/memory');
@@ -23,6 +23,7 @@ let model = '';
 let localBase = '';
 let localModel = '';
 let genericMode = false;
+let customUrl = '';
 let activeTargetId = null;
 let activeProfileIdx = 0;
 let profile1Name = 'Profile 1';
@@ -83,18 +84,19 @@ function send(channel, ...args) {
   else console.log(channel, ...args);
 }
 
-async function attach(targetId, slot) {
+async function attach(targetId, slot, url) {
   const s = slot || profileFor(activeProfileIdx);
   try {
     // Open on Clever, never straight at i-Ready: the dashboard URL alone lands
     // on i-Ready's login form. Signing in through Clever and clicking its
-    // i-Ready tile is the only path that carries the session.
-    await ensureChrome({ port: s.port, profile: s.dir, profileDirectory: s.profileDirectory, headless: false, url: CLEVER });
+    // i-Ready tile is the only path that carries the session. A custom site
+    // URL (paste-a-URL mode) replaces Clever as the page to drive.
+    await ensureChrome({ port: s.port, profile: s.dir, profileDirectory: s.profileDirectory, headless: false, url: url || customUrl || CLEVER });
   } catch (e) {
     if (e.code === 'PROFILE_BLOCKED') send('status', e.message);
     throw e;
   }
-  return new IReady({ port: s.port }).connect(targetId);
+  return new IReady({ port: s.port }).connect(targetId, customUrl ? /^https?:/i : undefined);
 }
 
 async function stopRunningLoop() {
@@ -266,6 +268,7 @@ app.whenReady().then(async () => {
     activeProfileIdx = next;
     activeTargetId = null;
     genericMode = false;
+    customUrl = '';
     autoStarted = false;
     sessionReady = false;
     send('question-status', `${slotName(next)} selected — press "Open Clever login" when ready`);
@@ -288,6 +291,7 @@ app.whenReady().then(async () => {
     activeProfileIdx = next;
     activeTargetId = null;
     genericMode = false;
+    customUrl = '';
     autoStarted = false;
     sessionReady = false;
     send('status', `Opening ${slotName(next)}…`);
@@ -313,6 +317,38 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.on('start', () => { startSolving(); });
+
+  // Paste-a-URL mode: drive any site in the persistent Chrome profile.
+  ipcMain.on('solve-url', async (_event, raw) => {
+    let url;
+    try {
+      url = new URL(String(raw || '').trim());
+      if (!/^https?:$/.test(url.protocol)) throw new Error('only http and https URLs are supported');
+    } catch (e) {
+      send('question-status', 'Invalid URL: ' + e.message);
+      return;
+    }
+    if (running && !(await stopRunningLoop())) {
+      send('question-status', 'Stop the current solve first');
+      return;
+    }
+    customUrl = url.href;
+    genericMode = true;
+    activeTargetId = null;
+    autoStarted = false;
+    try {
+      const slot = profileFor(activeProfileIdx);
+      await ensureChrome({ port: slot.port, profile: slot.dir, profileDirectory: slot.profileDirectory, headless: false, url: customUrl });
+      activeTargetId = await createTarget(slot.port, customUrl);
+      sessionReady = true;
+      send('status', 'ready');
+      send('question-status', 'Opening ' + customUrl);
+      startSolving();
+    } catch (e) {
+      send('status', 'ready');
+      send('question-status', 'Could not open that site: ' + e.message);
+    }
+  });
   ipcMain.on('stop', () => {
     stopFlag = true;
     send('question-status', 'Stopping after the current screen');
@@ -320,6 +356,7 @@ app.whenReady().then(async () => {
 
   ipcMain.on('open-login', async () => {
     genericMode = false;
+    customUrl = '';
     activeTargetId = null;
     try {
       const slot = profileFor(activeProfileIdx);
@@ -352,6 +389,8 @@ app.whenReady().then(async () => {
       send('question-status', 'Stop the current solve first');
       return;
     }
+    customUrl = '';
+    genericMode = false;
     try {
       const slot = profileFor(activeProfileIdx);
       const agent = await attach(undefined, slot);

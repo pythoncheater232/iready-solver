@@ -101,7 +101,7 @@ Create a `.env` (copy `.env.example`) or export the variables before running:
 | `AI_KEY` | API key for the chosen provider | (required) |
 | `READY_MODEL` | model id override | provider default |
 | `LOCAL_AI_BASE` | local OpenAI-compatible base URL | `http://127.0.0.1:8010/v1` |
-| `LOCAL_AI_MODEL` | local model name | `qwen3.5-4b` |
+| `LOCAL_AI_MODEL` | local model name | `sparkx2.5-4b` |
 | `CDP_PORT` | Chrome remote-debugging port | `9400` |
 | `READY_PROFILE` | Chrome user-data directory | `~/.local/share/iready-solver/profile` |
 | `READY_LEARN_FILE` | learned-problems memory file | `~/.local/share/iready-solver/learned.json` |
@@ -138,6 +138,20 @@ npm start
 Settings let you toggle auto-enter, idle-prompt dismissal, retry-on-wrong, and
 auto-advance, plus the local model base URL/name.
 
+### Paste any site URL
+
+The **Solve this site** box drives the app at any web page, not just i-Ready.
+Paste an `http`/`https` URL, press **Solve this site**, and the app opens it in
+the persistent Chrome profile, attaches to that tab, and runs the same
+read -> plan -> act loop on it. This uses generic mode: the page is treated as
+a normal page (no i-Ready player-frame assumptions), so it works for quizzes,
+forms, and other sites that render questions as text fields and buttons.
+
+This is a best-effort generic driver, not a per-site integration: it can click,
+type, select and drag on whatever controls it finds, but it does not know a
+given site's rules. The deterministic place-value math planner is i-Ready only.
+
+
 ### CLI
 
 ```bash
@@ -169,6 +183,11 @@ answer from the screenshot when MathJax text is ambiguous.
 
 ## Important notes
 
+- **Deterministic math for place-value screens.** i-Ready's "break apart / add
+  by place value" screens have an exact answer that is computed locally
+  (`sites/iready-math.js`) instead of asking the model: a small text-only model
+  tends to copy the digits it sees (`2,7,1`) instead of the column sums
+  (`200,70,1`). The model still drives every other question type.
 - **No credentials are stored in code.** The AI key is typed into the GUI at
   runtime and kept in the browser's localStorage only. i-Ready/Clever passwords
   are never handled by this app.

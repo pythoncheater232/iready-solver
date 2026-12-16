@@ -37,6 +37,27 @@ if (loginChromeButton) loginChromeButton.addEventListener("click", () => {
     window.ixlSolver.openChromeLogin()
 })
 
+// Paste-a-URL mode: drive any site, not just i-Ready.
+const siteUrlInput = document.getElementById("site-url")
+const solveUrlButton = document.getElementById("solve-url")
+if (siteUrlInput) {
+    siteUrlInput.value = localStorage.getItem("lastSiteUrl") || ""
+    siteUrlInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && solveUrlButton) solveUrlButton.click()
+    })
+}
+if (siteUrlInput && solveUrlButton) {
+    solveUrlButton.addEventListener("click", () => {
+        const url = siteUrlInput.value.trim()
+        if (!url) {
+            questionStatus.textContent = "Paste a site URL first"
+            return
+        }
+        localStorage.setItem("lastSiteUrl", url)
+        window.ixlSolver.solveUrl(url)
+    })
+}
+
 // Account dropdown next to Open Clever login: 0 = Account 1 (default, unchanged),
 // 1 = Account 2 (own Chrome folder/port from Settings), 2 = clean Chrome.
 // Each slot is a separate Chrome instance, so switching never touches another
@@ -223,7 +244,11 @@ window.ixlSolver.onOptionChange((name, value) => {
 const localBaseInput = document.getElementById("opt-local-base")
 const localModelInput = document.getElementById("opt-local-model")
 if (localBaseInput) localBaseInput.value = localStorage.getItem("aiBase") || "http://127.0.0.1:8010/v1"
-if (localModelInput) localModelInput.value = localStorage.getItem("aiModel") || "qwen3.5-4b"
+if (localModelInput) {
+  // Migrate the previous default to the model the local gateway serves now.
+  if (localStorage.getItem("aiModel") === "qwen3.5-4b") localStorage.setItem("aiModel", "sparkx2.5-4b")
+  localModelInput.value = localStorage.getItem("aiModel") || "sparkx2.5-4b"
+}
 function saveLocalConfig() {
   const base = localBaseInput ? localBaseInput.value.trim() : ""
   const modelName = localModelInput ? localModelInput.value.trim() : ""
