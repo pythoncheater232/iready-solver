@@ -16,6 +16,35 @@ function textFeedback(text) {
   return null;
 }
 
+// Advance-only screens (interstitials, "click to continue" arrows) have no
+// question controls at all: no fields, no options, nothing to answer. The
+// DOM read already lists every button, so those screens are clicked
+// through from the DOM — no screenshot, no model call (the DOM read costs
+// milliseconds; a model round-trip costs ~10s). Conservative by design:
+// any unclassifiable button (could be an answer option) bails to the model.
+const ADVANCE_LABEL_RE = /continue|next|done|dashboard|check|submit|go to|feedback|arrow/i;
+const CHROME_LABEL_RE = /close|play|pause|info|settings|help|volume|mute|audio/i;
+
+function routineOnlyScreen(screen) {
+  let sawAdvance = false;
+  for (const c of screen.controls || []) {
+    const id = String(c.id || '');
+    if (id.startsWith('top-bar-') || id.startsWith('audio-btn') || id === 'menu-btn' || id === 'mathpad-close-button') continue;
+    const role = c.role || '';
+    if (c.draggable || c.inDropzone) return false;
+    if (role === 'textbox' || role === 'combobox' || role === 'radio' || role === 'checkbox') return false;
+    if (c.tag === 'input' || c.tag === 'textarea' || c.tag === 'select') return false;
+    if (role !== 'button' && role !== 'menuitem' && role !== 'link' && c.tag !== 'button') return false;
+    if (role === 'link') continue;
+    if (c.disabled) continue; // greyed out: cannot answer or advance right now
+    const label = `${c.text || ''} ${c.aria || ''} ${id}`;
+    if (ADVANCE_LABEL_RE.test(label)) { sawAdvance = true; continue; }
+    if (CHROME_LABEL_RE.test(label)) continue;
+    return false;
+  }
+  return sawAdvance;
+}
+
 /**
  * Read the current screen, ask the model for an action plan, replay it, and
  * report the grade. One screen per call.
@@ -54,9 +83,24 @@ async function answerOne(agent, { provider, apiKey, model, baseUrl, generic = fa
       if (onStatus) onStatus(`Math: ${mathPlan.reason}`);
     }
   }
+  if (!plan && !generic && typeof agent.advance === 'function' && routineOnlyScreen(screen)) {
+    // Advance-only screen (Continue arrow / interstitial): the DOM read
+    // already shows there is no question to answer, so click through
+    // from the DOM instead of paying for a screenshot + model call.
+    if (onStatus) onStatus('Fast path: advance-only screen — clicking through');
+    const moved = await agent.advance().catch(() => false);
+    const after = moved ? await agent.readScreen().catch(() => null) : null;
+    if (after && norm(after.text) !== norm(screen.text)) {
+      return { screen, plan: { reason: 'fast-path advance', confidence: 1, actions: [] }, feedback: null, actionError: null, succeeded: 1, submitted: false, fromCache: false };
+    }
+    if (onStatus) onStatus('Fast path did not move — asking the model');
+  }
   if (!plan) {
     if (onStatus) onStatus('Reading screen');
-    image = await agent.screenshot();
+    // Screenshots only help vision models; a text-only local model answers
+    // from the DOM map alone, so capturing one is pure latency there.
+    const visionModel = provider !== 'local' || /35b|gemma|vl|vision/i.test(model || '');
+    image = visionModel ? await agent.screenshot() : null;
   }
   if (onInfo) onInfo({ image, text: screen.text, feedback: screen.feedback, hasCheck: screen.hasCheck });
   if (!plan) {
@@ -146,6 +190,18 @@ async function answerOne(agent, { provider, apiKey, model, baseUrl, generic = fa
   }
   if (memory && plan) {
     try { memory.record(screen, plan, feedback, fromCache); } catch (e) { /* learning is best-effort */ }
+    // No grade ever arrives for routine screens (Continue arrows and
+    // interstitials), so record() never learns them: teach click-only
+    // plans once the click visibly leaves the screen, and future visits
+    // replay instantly with no model call.
+    if (!fromCache && feedback == null && succeeded > 0 && !actionError
+      && plan.actions.every((a) => a.type === 'click')) {
+      const after = await agent.readScreen().catch(() => null);
+      if (after && norm(after.text) !== norm(screen.text)) {
+        try { memory.recordRoutine(screen, plan); } catch (e) { /* learning is best-effort */ }
+        if (onStatus) onStatus('Learned this screen — will replay instantly next time');
+      }
+    }
   }
   return { screen, plan, feedback, actionError, succeeded, submitted, fromCache };
 }
@@ -460,6 +516,9 @@ async function runLoop(agent, options = {}) {
     }
 
     if (result.skipped) {
+      // Screen changed under us (lesson ended mid-step): click through
+      // from the DOM now instead of idling a beat first.
+      if (autoAdvance && (await agent.advance().catch(() => false))) { await sleep(400); continue; }
       await sleep(1200);
       continue;
     }
@@ -548,4 +607,4 @@ async function runLoop(agent, options = {}) {
   return { stopped: 'max-steps', solved };
 }
 
-module.exports = { answerOne, runLoop };
+module.exports = { answerOne, runLoop, routineOnlyScreen };

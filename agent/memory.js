@@ -203,6 +203,28 @@ class Memory {
     this.save();
   }
 
+  /** Learn a screen whose plan needs no grade to be correct: click-only
+   * plans (Continue arrows, interstitial buttons). Stored under the same
+   * signature so lookup() replays it instantly next time. The runner only
+   * calls this after the click visibly left the screen. */
+  recordRoutine(screen, plan) {
+    if (!plan || !Array.isArray(plan.actions) || !plan.actions.length) return;
+    if (!plan.actions.every((a) => a.type === 'click')) return;
+    const sig = this.signature(screen);
+    if (this.entries[sig]) return; // already learned (graded answer wins)
+    const mappable = this.mappableActions(screen, plan.actions);
+    if (!mappable) return;
+    this.entries[sig] = {
+      actions: mappable, hits: 1, host: this.hostOf(screen), learnedAt: new Date().toISOString(), routine: true,
+    };
+    const keys = Object.keys(this.entries);
+    if (keys.length > MAX_ENTRIES) {
+      for (const k of keys.slice(0, keys.length - MAX_ENTRIES)) delete this.entries[k];
+    }
+    this.statsData.records++;
+    this.save();
+  }
+
   stats() {
     return {
       entries: Object.keys(this.entries).length,
